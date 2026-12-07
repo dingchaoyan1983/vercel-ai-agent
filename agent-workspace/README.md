@@ -9,6 +9,8 @@ A small sandbox workspace where an AI coding agent is allowed to read, create, a
 | [`README.md`](README.md) | This file — overview of the workspace and how to use it. |
 | [`example.md`](example.md) | A sample Markdown file showing basic syntax: headings, lists, a table, and a code block. |
 | [`markdown-cheatsheet.md`](markdown-cheatsheet.md) | A Markdown syntax cheat sheet organized by topic (headings, emphasis, lists, links and images, code, tables, blockquotes, horizontal rules, escaping), each section showing the raw syntax in a code block followed by what it renders as. |
+| [`poem.md`](poem.md) | A short modern Chinese poem titled 秋夜的窗 ("Window on an Autumn Night") — four four-line stanzas about glass, lamplight, wind, and a potted plant that has forgotten how to bloom. |
+| [`poem-review-checklist.md`](poem-review-checklist.md) | A Chinese checklist for reviewing that poem (中文现代短诗审阅清单), with tick-box criteria on imagery, clichés, line breaks, redundancy, verbs, the ending, tone, and title, plus an overall score out of 10. |
 
 ## Getting started
 
@@ -18,5 +20,5 @@ A small sandbox workspace where an AI coding agent is allowed to read, create, a
 
 ## Notes
 
-- The workspace is intentionally minimal: it starts with only the two files listed above.
+- The workspace is intentionally minimal: it starts with only the five files listed above.
 - Markdown is used throughout because it is plain text, easy to diff, and renders well on GitHub.
