@@ -1,59 +1,21 @@
-import fs from 'node:fs/promises';
 import { createMCPClient } from '@ai-sdk/mcp';
 import type { ToolSet } from 'ai';
-import type { McpConfigFile, McpServerConfig } from './types';
+import type { McpServerConfig } from './types';
+import { mergeMcpConfig } from './config-store';
+import { isExpired, readToken, refreshToken } from './oauth';
 
 export interface McpServerStatus {
   name: string;
   connected: boolean;
   toolCount: number;
+  toolNames?: string[];
   error?: string;
 }
 
 interface Connection {
-  client: Awaited<ReturnType<typeof createMCPClient>>;
+  client: Awaited<ReturnType<typeof createMCPClient>> | null;
   status: McpServerStatus;
-}
-
-async function readConfigFile(path: string): Promise<Record<string, McpServerConfig>> {
-  try {
-    const raw = await fs.readFile(path, 'utf8');
-    const parsed = JSON.parse(raw) as McpConfigFile;
-    if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') return {};
-    return parsed.mcpServers;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    console.warn(`[mcp] failed to read ${path}:`, error);
-    return {};
-  }
-}
-
-/**
- * Merge GLOBAL and USER MCP configs. A user server with the same name OVERRIDES
- * the global one entirely (server-level override, not field-level).
- */
-export async function mergeMcpConfig(
-  globalPath: string,
-  userPath: string,
-): Promise<Record<string, McpServerConfig>> {
-  const [globalServers, userServers] = await Promise.all([
-    readConfigFile(globalPath),
-    readConfigFile(userPath),
-  ]);
-  return { ...globalServers, ...userServers };
-}
-
-/** Read a per-user OAuth token file for a server, if it exists. */
-async function readOAuthToken(
-  authDir: string,
-  serverName: string,
-): Promise<Record<string, unknown> | null> {
-  try {
-    const raw = await fs.readFile(`${authDir}/${serverName}.json`, 'utf8');
-    return JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  expiresAt?: number;
 }
 
 export interface McpManagerOptions {
@@ -73,15 +35,53 @@ export interface McpManagerOptions {
  * Each user has an independent instance (see McpManagerPool below), so:
  * - two users' same-named MCP servers are connected separately;
  * - OAuth tokens are read per user, so authorization is independent.
+ *
+ * Connections can be invalidated (`reload()`) after the config or a token
+ * changes, so the next turn reconnects with fresh credentials.
  */
 class McpManager {
   private connections: Connection[] | null = null;
   private inflight: Promise<Connection[]> | null = null;
+  /** Bumped on every reload so a stale in-flight connect can be discarded. */
+  private generation = 0;
 
   constructor(private readonly opts: McpManagerOptions) {}
 
   private async loadConfig(): Promise<Record<string, McpServerConfig>> {
     return mergeMcpConfig(this.opts.globalConfigPath, this.opts.userConfigPath);
+  }
+
+  /** Resolve the bearer header for an OAuth server, refreshing if needed. */
+  private async authHeaderFor(
+    name: string,
+    server: McpServerConfig,
+  ): Promise<{ header: Record<string, string> | null; error?: string; expiresAt?: number }> {
+    if (!server.oauth) return { header: {} };
+
+    let token = await readToken(this.opts.authDir, name, server);
+    if (!token) {
+      return {
+        header: null,
+        error: 'needs OAuth (not yet authorized for this user)',
+      };
+    }
+
+    if (isExpired(token)) {
+      const tokenUrl = token.token_endpoint;
+      const refreshed = tokenUrl
+        ? await refreshToken(this.opts.authDir, name, tokenUrl, token)
+        : null;
+      if (refreshed) {
+        token = refreshed;
+      } else {
+        return {
+          header: null,
+          error: 'OAuth token expired (re-authorize in MCP settings)',
+        };
+      }
+    }
+
+    return { header: { Authorization: `Bearer ${token.access_token}` }, expiresAt: token.expires_at };
   }
 
   private async connectAll(): Promise<Connection[]> {
@@ -90,28 +90,14 @@ class McpManager {
       ([, server]) => server.enabled !== false,
     );
 
-    const connections = await Promise.all(
+    return Promise.all(
       entries.map(async ([name, server]): Promise<Connection> => {
-        // OAuth placeholder: if the server requires OAuth but the user has no
-        // token yet, skip it and report `needs OAuth` (does not block others).
-        let authHeader: Record<string, string> = {};
-        if (server.oauth) {
-          const token = await readOAuthToken(this.opts.authDir, name);
-          if (!token) {
-            return {
-              client: null as unknown as Connection['client'],
-              status: {
-                name,
-                connected: false,
-                toolCount: 0,
-                error: 'needs OAuth (not yet authorized for this user)',
-              },
-            };
-          }
-          const accessToken = token.access_token;
-          if (typeof accessToken === 'string') {
-            authHeader = { Authorization: `Bearer ${accessToken}` };
-          }
+        const { header, error, expiresAt } = await this.authHeaderFor(name, server);
+        if (!header) {
+          return {
+            client: null,
+            status: { name, connected: false, toolCount: 0, error },
+          };
         }
 
         try {
@@ -119,39 +105,42 @@ class McpManager {
             transport: {
               type: server.type,
               url: server.url,
-              headers: { ...server.headers, ...authHeader },
+              headers: { ...server.headers, ...header },
             },
             clientName: 'vercel-agent',
           });
           const toolSet = await client.tools();
           const toolCount = Object.keys(toolSet).length;
           console.log(`[mcp] connected "${name}" (${toolCount} tools)`);
-          return {
-            client,
-            status: { name, connected: true, toolCount },
-          };
-        } catch (error) {
-          const message =
-            error instanceof Error ? error.message : String(error);
+          return { client, expiresAt, status: { name, connected: true, toolCount, toolNames: Object.keys(toolSet) } };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
           console.warn(`[mcp] failed to connect "${name}":`, message);
           return {
-            client: null as unknown as Connection['client'],
+            client: null,
             status: { name, connected: false, toolCount: 0, error: message },
           };
         }
       }),
     );
-
-    return connections;
   }
 
   private async ensure(): Promise<Connection[]> {
+    if (this.connections?.some(({ expiresAt }) => expiresAt !== undefined && expiresAt <= Date.now())) {
+      await this.close();
+    }
     if (this.connections) return this.connections;
     if (this.inflight) return this.inflight;
-    this.inflight = this.connectAll().then((conns) => {
+    const gen = this.generation;
+    this.inflight = this.connectAll().then(async (conns) => {
+      if (gen !== this.generation) {
+        await Promise.allSettled(conns.map(({ client }) => client?.close()));
+        return this.ensure();
+      }
       this.connections = conns;
-      this.inflight = null;
       return conns;
+    }).finally(() => {
+      if (gen === this.generation) this.inflight = null;
     });
     return this.inflight;
   }
@@ -180,9 +169,13 @@ class McpManager {
   }
 
   async close(): Promise<void> {
-    if (!this.connections) return;
+    const conns = this.connections;
+    this.connections = null;
+    this.inflight = null;
+    this.generation += 1;
+    if (!conns) return;
     await Promise.all(
-      this.connections.map(async ({ client, status }) => {
+      conns.map(async ({ client, status }) => {
         if (!status.connected || !client) return;
         try {
           await client.close();
@@ -191,25 +184,43 @@ class McpManager {
         }
       }),
     );
-    this.connections = null;
-    this.inflight = null;
+  }
+
+  /** Drop current connections so the next turn reloads config + tokens. */
+  async reload(): Promise<void> {
+    await this.close();
   }
 }
 
 /**
  * Per-user pool of MCP managers, keyed by userId. Managers are created lazily
- * and reused across turns for the same user.
+ * and reused across turns for the same user. A manager remembers its options,
+ * so `forUser(userId)` alone can reach an existing user's manager (used to
+ * invalidate it after config/token changes).
  */
 class McpManagerPool {
   private managers = new Map<string, McpManager>();
+  private options = new Map<string, McpManagerOptions>();
 
-  forUser(userId: string, opts: McpManagerOptions): McpManager {
+  forUser(userId: string, opts?: McpManagerOptions): McpManager {
     let m = this.managers.get(userId);
     if (!m) {
+      if (!opts) {
+        throw new Error(
+          `No MCP manager for user "${userId}" and no options given.`,
+        );
+      }
       m = new McpManager(opts);
       this.managers.set(userId, m);
+      this.options.set(userId, opts);
     }
     return m;
+  }
+
+  /** Invalidate a user's connections so they reconnect on next use. */
+  async reloadUser(userId: string): Promise<void> {
+    const m = this.managers.get(userId);
+    if (m) await m.reload();
   }
 
   async closeUser(userId: string): Promise<void> {
@@ -217,13 +228,14 @@ class McpManagerPool {
     if (!m) return;
     await m.close();
     this.managers.delete(userId);
+    this.options.delete(userId);
   }
 
   async closeAll(): Promise<void> {
     await Promise.all([...this.managers.values()].map((m) => m.close()));
     this.managers.clear();
+    this.options.clear();
   }
 }
 
 export const mcpPool = new McpManagerPool();
-

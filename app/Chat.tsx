@@ -8,6 +8,7 @@ import {
   type UIMessage,
 } from 'ai';
 import type { AgentTools } from '@/tools';
+import McpSettings from './McpSettings';
 
 /**
  * Collect the toolCallIds of all `ask_user` parts in the last assistant
@@ -547,6 +548,13 @@ export default function Chat() {
   });
   const [input, setInput] = useState('');
   const [workspace, setWorkspace] = useState<string>('');
+  const [mcpStatus, setMcpStatus] = useState<
+    { name: string; connected: boolean; toolCount: number; error?: string }[]
+  >([]);
+  const [skillCount, setSkillCount] = useState<number>(0);
+  const [metaError, setMetaError] = useState<string>('');
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const handleAskSubmit = (answers: { toolCallId: string; answer: string }[]) => {
@@ -565,11 +573,24 @@ export default function Chat() {
   };
 
   useEffect(() => {
-    fetch('/api/chat', { headers: userId ? { 'x-user-id': userId } : {} })
-      .then((r) => r.json())
-      .then((d) => setWorkspace(d.workspaceRoot ?? ''))
-      .catch(() => {});
-  }, [userId]);
+    const controller = new AbortController();
+    fetch('/api/chat', { headers: userId ? { 'x-user-id': userId } : {}, signal: controller.signal })
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((d) => {
+        if (controller.signal.aborted) return;
+        setWorkspace(d.workspaceRoot ?? '');
+        setMcpStatus(Array.isArray(d.mcp) ? d.mcp : []);
+        setSkillCount(Array.isArray(d.skills) ? d.skills.length : 0);
+        setMetaError('');
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setMetaError(e instanceof Error ? e.message : String(e));
+      });
+    return () => controller.abort();
+  }, [userId, mcpOpen]);
 
   // Switch user: persist, clear the conversation (messages belong to the old
   // user's context), and reset the resumed-ask bookkeeping.
@@ -582,7 +603,13 @@ export default function Chat() {
     window.localStorage.setItem(USER_ID_KEY, next);
     handledAsks.current.clear();
     setMessages([]);
-    setWorkspace('');
+    if (next !== userId) {
+      setWorkspace('');
+      setMcpStatus([]);
+      setSkillCount(0);
+      setMetaError('');
+      setMcpOpen(false);
+    }
     setUserId(next);
     setUserIdDraft(next);
   };
@@ -632,6 +659,52 @@ export default function Chat() {
           </span>
         </form>
       </header>
+
+      <div className="mcp-bar">
+        <button
+          type="button"
+          className="mcp-toggle"
+          onClick={() => setMetaOpen((v) => !v)}
+          title="当前用户的 MCP 服务与技能"
+        >
+          <span className="mcp-caret">{metaOpen ? '▾' : '▸'}</span>
+          MCP{' '}
+          <span className="mcp-plain">
+            {mcpStatus.length === 0
+              ? metaError
+                ? `(加载失败: ${metaError})`
+                : '(无)'
+              : `${mcpStatus.filter((s) => s.connected).length}/${mcpStatus.length} 已连接`}
+          </span>{' '}
+          · 技能 <span className="mcp-plain">{skillCount}</span>
+        </button>
+        <button
+          type="button"
+          className="mcp-manage-btn"
+          onClick={() => setMcpOpen(true)}
+          title="管理 MCP 服务与授权"
+        >
+          ⚙ 管理
+        </button>
+        {metaOpen && (
+          <div className="mcp-detail">
+            {mcpStatus.length === 0 && (
+              <div className="mcp-empty">
+                {metaError ? `加载失败：${metaError}` : '当前用户没有 MCP 服务'}
+              </div>
+            )}
+            {mcpStatus.map((s) => (
+              <div key={s.name} className="mcp-item">
+                <span className={`mcp-dot ${s.connected ? 'on' : 'off'}`} />
+                <span className="mcp-name">{s.name}</span>
+                <span className="mcp-meta">
+                  {s.connected ? `${s.toolCount} tools` : s.error ?? '未连接'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="messages" ref={scrollRef}>
         {messages.length === 0 && (
@@ -727,6 +800,15 @@ export default function Chat() {
           </button>
         )}
       </form>
+
+      {mcpOpen && (
+        <McpSettings
+          key={userId}
+          userId={userId}
+          busy={busy}
+          onClose={() => setMcpOpen(false)}
+        />
+      )}
     </div>
   );
 }

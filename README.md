@@ -25,8 +25,8 @@ cp .env.example .env.local   # then set DEEPSEEK_API_KEY (or OPENAI_API_KEY)
 npm run dev
 ```
 
-Open http://localhost:3000. The agent operates inside `./agent-workspace`
-(configurable via `AGENT_WORKSPACE_ROOT`).
+Open http://localhost:3000. The agent operates inside `users/<userId>/workspace`
+under `AGENT_BASE_DIR`, which defaults to the project root.
 
 ### LLM provider
 
@@ -117,6 +117,25 @@ Configure them in `mcp.json` at the project root:
 Remote tools are exposed to the model namespaced as `<server>__<tool>`
 (e.g. `demo__roll_dice`) to avoid collisions. Connections are established once
 and reused across turns; a failing server is skipped without breaking the rest.
+
+### Manage servers and OAuth locally
+
+Open **MCP > 管理** in the chat header to add, edit, enable, disable or remove
+servers, reconnect and inspect their tools. Personal entries are stored in
+`users/<userId>/mcp.json` and override global entries of the same name.
+
+Enable OAuth on a server and select **授权**. The local callback is
+`http://localhost:3000/api/mcp/oauth/callback` when the app is opened at that
+origin. The flow uses authorization code with S256 PKCE and dynamic client
+registration when no client ID is configured. The provider must support the
+configured loopback callback. Tokens are stored separately per user, and the
+panel can show expiration and remove a locally saved token. Older token files
+without an endpoint binding require reauthorization.
+
+Management is available only in local development. User switching is for a
+trusted local operator and is not login or tenant authentication; do not expose
+the dev server on a public interface. For a local OAuth smoke test, run
+`node examples/mcp-oauth-smoke.mjs` while the dev server is running on port 3000.
 
 ### Try the example server
 

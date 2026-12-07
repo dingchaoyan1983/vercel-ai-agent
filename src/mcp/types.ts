@@ -26,22 +26,64 @@ export interface McpServerConfig {
    * Tokens are stored per user at `users/<id>/mcp-auth/<server>.json`, so the
    * same-named MCP server is authorized independently for each user.
    *
-   * NOTE: this is a placeholder hook. The actual authorization-code flow
-   * (redirect, callback, token exchange) is not implemented yet — when a token
-   * is missing the server is reported as `needs OAuth` and skipped.
+   * The authorization flow uses OAuth 2.1 with PKCE and dynamic client
+   * registration (RFC 7591). All fields are optional and can be discovered
+   * from the server's protected-resource / authorization-server metadata.
    */
   oauth?: {
     /** OAuth scopes to request. */
     scopes?: string[];
-    /** Optional pre-registered client id. */
+    /** Optional pre-registered client id (otherwise dynamic registration). */
     clientId?: string;
-    /** Optional authorization server URL override. */
+    /** Optional client secret for pre-registered confidential clients. */
+    clientSecret?: string;
+    /** Authorization server URL override (issuer). */
     authorizationUrl?: string;
-    /** Optional token endpoint URL override. */
+    /** Token endpoint URL override. */
     tokenUrl?: string;
   };
 }
 
 export interface McpConfigFile {
   mcpServers: Record<string, McpServerConfig>;
+}
+
+/** Which config file a server entry lives in. */
+export type McpScope = 'global' | 'user';
+
+/** A server entry plus its provenance, as surfaced by the management API. */
+export interface McpServerEntry {
+  name: string;
+  scope: McpScope;
+  config: McpServerConfig;
+  /** True when a user entry shadows a global one of the same name. */
+  overrides?: boolean;
+}
+
+/** A stored per-user OAuth token bundle. */
+export interface McpOAuthToken {
+  access_token: string;
+  binding: string;
+  token_endpoint?: string;
+  resource?: string;
+  token_type?: string;
+  expires_in?: number;
+  refresh_token?: string;
+  scope?: string;
+  /** Epoch ms when the access token expires. */
+  expires_at?: number;
+  /** The client used to obtain this token. */
+  client_id?: string;
+  client_secret?: string;
+}
+
+/** OAuth authorization-server metadata (subset of RFC 8414). */
+export interface OAuthServerMetadata {
+  issuer?: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  registration_endpoint?: string;
+  scopes_supported?: string[];
+  code_challenge_methods_supported?: string[];
+  token_endpoint_auth_methods_supported?: string[];
 }
