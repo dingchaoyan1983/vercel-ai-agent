@@ -1,0 +1,35 @@
+{
+  "name": "vercel-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx src/lib/sandbox.test.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/deepseek": "^3.0.94",
+    "@ai-sdk/mcp": "^2.0.110",
+    "@ai-sdk/openai": "^4.0.130",
+    "@ai-sdk/react": "^4.0.196",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ai": "^7.1.1",
+    "fast-glob": "^3.3.3",
+    "gray-matter": "^4.0.3",
+    "next": "^16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,219 @@
+# Vercel Agent
+
+An opencode-style autonomous coding agent built with the **Vercel AI SDK**.
+
+It runs a multi-step agent loop (`streamText` + tools + `stopWhen(stepCountIs)`)
+inside a **sandboxed workspace**, with tools for reading/editing files, searching
+code, and running allow-listed shell commands. The frontend is a Next.js chat UI
+that renders tool calls as collapsible cards.
+
+## Features
+
+- **Agent loop** — model reasons, calls tools, observes results, repeats until done.
+- **Tools**
+  - `list_dir`, `glob`, `grep`, `read_file`, `write_file`, `edit_file`, `run_shell`
+- **Sandbox** — every path is resolved and must stay inside the workspace root
+  (`../` escapes rejected); `.git`, `.env`, `node_modules/.cache` blocked.
+- **Shell safety** — allow-listed executables only; no pipes/chaining/redirection; timeout.
+- **Streaming UI** — live text + tool call cards via `useChat`.
+
+## Getting started
+
+```bash
+npm install
+cp .env.example .env.local   # then set DEEPSEEK_API_KEY (or OPENAI_API_KEY)
+npm run dev
+```
+
+Open http://localhost:3000. The agent operates inside `./agent-workspace`
+(configurable via `AGENT_WORKSPACE_ROOT`).
+
+### LLM provider
+
+Uses **DeepSeek** by default (`@ai-sdk/deepseek`, base URL `https://api.deepseek.com`).
+Switch providers with env vars:
+
+```bash
+# DeepSeek (default)
+AGENT_PROVIDER=deepseek
+DEEPSEEK_API_KEY=sk-...
+AGENT_MODEL=deepseek-chat         # or deepseek-reasoner
+
+# OpenAI
+AGENT_PROVIDER=openai
+OPENAI_API_KEY=sk-...
+AGENT_MODEL=gpt-4o-mini
+```
+
+## Scripts
+
+| script | purpose |
+| --- | --- |
+| `npm run dev` | start the dev server |
+| `npm run build` | production build |
+| `npm run typecheck` | TypeScript type check |
+| `npm test` | sandbox safety checks |
+| `node examples/mcp-server.mjs` | start the example MCP server (port 3001) |
+
+## Subagents (`task` tool)
+
+The parent agent can delegate a self-contained subtask to an isolated
+**subagent** via the `task` tool, similar to opencode's delegation model.
+
+- **Isolated context** — the subagent gets a fresh conversation (it cannot see
+  the parent's history), only the task description. It returns a concise
+  summary to the parent.
+- **Full working tools** — the subagent has all base tools (read/write/edit/
+  search/shell/load_skill) but NOT `task` (no recursion) or `ask_user`.
+- **Live, streamed UI** — the subagent's activity is streamed to the client as
+  `data-subagent` snapshots and rendered as a `🤖 <title>` card showing the task,
+  tools used, and output.
+
+Implementation notes:
+
+- `src/tools/task.ts` runs a nested `streamText` loop and writes full snapshots
+  via `writer.write({ type: 'data-subagent', ... })`.
+- The stream writer is provided out-of-band via `AsyncLocalStorage`
+  (`src/agent/stream-context.ts`) because AI SDK 7's tool `execute` does not
+  receive the writer directly.
+- The route wraps the agent in `createUIMessageStream` so the stream supports
+  custom data parts.
+
+## Ask-user tool (interactive questions)
+
+The agent can pause and ask the user a clarifying question mid-run, like
+opencode's `question` tool. `ask_user` is a **client-side tool**: it has no
+server `execute`. When the model calls it, the call is streamed to the UI,
+which renders an interactive card with the question, optional option buttons,
+and a free-text answer box.
+
+- The user's answer is sent back via `useChat().addToolOutput`.
+- `sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls` resumes
+  the agent loop automatically once the answer is provided.
+- Supports single-select options, multi-select (`allowMultiple`), and custom
+  typed answers.
+
+## MCP (Model Context Protocol)
+
+The agent can use tools from external [MCP](https://modelcontextprotocol.io) servers.
+Configure them in `mcp.json` at the project root:
+
+```json
+{
+  "mcpServers": {
+    "demo": {
+      "type": "http",
+      "url": "http://localhost:3001/mcp",
+      "enabled": true
+    }
+  }
+}
+```
+
+- `type`: `http` (Streamable HTTP) or `sse`.
+- `headers`: optional, e.g. `{ "Authorization": "Bearer ..." }`.
+- `enabled`: set to `true` to connect (default `true`; the sample ships disabled).
+
+Remote tools are exposed to the model namespaced as `<server>__<tool>`
+(e.g. `demo__roll_dice`) to avoid collisions. Connections are established once
+and reused across turns; a failing server is skipped without breaking the rest.
+
+### Try the example server
+
+```bash
+node examples/mcp-server.mjs        # terminal 1: starts MCP server on :3001
+# set "enabled": true for "demo" in mcp.json, then:
+npm run dev                         # terminal 2
+```
+
+Ask the agent: *"Roll 3 dice for me"* — it will call `demo__roll_dice`.
+
+## Skills
+
+Skills are reusable instruction packs, à la Claude Skills. Each skill is a
+folder under `skills/` containing a `SKILL.md` with YAML frontmatter:
+
+```
+skills/
+  commit-messages/
+    SKILL.md
+```
+
+```markdown
+---
+name: commit-messages
+description: Write a Conventional Commits style commit message from a git diff
+---
+
+# Instructions...
+```
+
+- Skill **name + description** are listed in the system prompt.
+- The **full body** is loaded on demand when the model calls the `load_skill`
+  tool — keeping context small until a skill is actually needed.
+- Add a folder with a `SKILL.md` and it is picked up automatically on restart.
+
+Bundled examples: `commit-messages`, `code-review`.
+
+## Project structure
+
+```
+app/
+  api/chat/route.ts     # streaming agent endpoint (SSE via UIMessageStream)
+  Chat.tsx              # chat UI with tool cards
+  page.tsx / layout.tsx
+src/
+  config.ts             # model, sandbox root, limits, allow-lists, extension paths
+  agent/
+    loop.ts             # core streamText agent loop (+ MCP tool merge)
+    prompt.ts           # system prompt (+ skills index, MCP tools)
+  tools/
+    fs.ts               # read/write/edit/list
+    search.ts           # glob/grep
+    shell.ts            # sandboxed shell
+    skills.ts           # load_skill tool
+    ask-user.ts         # ask_user client-side tool (interactive question)
+    task.ts             # task subagent tool (isolated nested agent loop)
+    index.ts            # tool registry
+  mcp/
+    types.ts            # mcp.json schema
+    manager.ts          # MCP client connection + tool merge
+  skills/
+    index.ts            # SKILL.md scan + frontmatter parse
+  lib/
+    sandbox.ts          # path validation / blocklist
+    fs-utils.ts         # glob + grep helpers
+examples/
+  mcp-server.mjs        # example HTTP MCP server (get_time, roll_dice)
+mcp.json                # MCP server config
+skills/*/SKILL.md       # bundled skills
+```
+
+## How the loop works
+
+The agent is built with the AI SDK's **`ToolLoopAgent`** (a typed wrapper around
+the streamText agent loop). A fresh agent is constructed per request because the
+system prompt (MCP status, skills index) and tools (MCP tools) are resolved
+dynamically each turn.
+
+```
+user message
+  → convertToModelMessages
+  → merge built-in tools + MCP tools, build system prompt (+ skills index)
+  → new ToolLoopAgent({ model, instructions, tools, stopWhen: stepCountIs(N) })
+  → agent.stream({ messages })
+      ├─ model returns text           → stream to client, done
+      ├─ model calls built-in tool     → execute → feed result back → next step
+      ├─ model calls MCP tool          → MCP server executes → next step
+      ├─ model calls load_skill        → skill body injected → next step
+      ├─ model calls ask_user          → pause, wait for user, resume
+      └─ model calls task (subagent)   → isolated nested loop → summary → next step
+```
+
+## Security notes
+
+This demo is intentionally simple. Before exposing it publicly, also consider:
+
+- running the agent in a **container/VM** instead of the host filesystem,
+- per-session workspace isolation and auth,
+- stricter shell policy (or a real sandbox like `nsjail` / Firecracker).

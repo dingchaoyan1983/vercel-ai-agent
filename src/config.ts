@@ -1,0 +1,96 @@
+import path from 'node:path';
+
+/**
+ * Central configuration for the agent runtime.
+ * Values can be overridden via environment variables (see .env.example).
+ */
+export const config = {
+  /** LLM provider to use: "deepseek" (default) or "openai". */
+  provider: (process.env.AGENT_PROVIDER ?? 'deepseek') as
+    | 'deepseek'
+    | 'openai',
+
+  /** Default model used by the agent (provider-specific id). */
+  model:
+    process.env.AGENT_MODEL ??
+    (process.env.AGENT_PROVIDER === 'openai'
+      ? 'gpt-4o-mini'
+      : 'deepseek-chat'),
+
+  /** Absolute root directory the agent is sandboxed to. */
+  workspaceRoot: path.resolve(
+    /* turbopackIgnore: true */ process.env.AGENT_WORKSPACE_ROOT ??
+      path.join(process.cwd(), 'agent-workspace'),
+  ),
+
+  /** Maximum number of agent steps (LLM -> tool -> LLM ...) before stopping. */
+  maxSteps: Number(process.env.AGENT_MAX_STEPS ?? 20),
+
+  /** Timeout for shell commands in ms. */
+  shellTimeoutMs: Number(process.env.AGENT_SHELL_TIMEOUT ?? 30_000),
+
+  /** Max bytes read from a single file by the read_file tool. */
+  maxReadBytes: Number(process.env.AGENT_MAX_READ_BYTES ?? 200_000),
+
+  /**
+   * Path segments that may never be read or written, regardless of location.
+   * Protects secrets and version-control internals.
+   */
+  blockedSegments: ['.git', '.env', '.env.local', 'node_modules/.cache'],
+
+  /**
+   * Glob-ish directory names that are ignored when listing / searching.
+   */
+  ignoredDirs: [
+    'node_modules',
+    '.git',
+    '.next',
+    'dist',
+    'build',
+    '.turbo',
+    'coverage',
+  ],
+
+  /**
+   * Allow-list of executables for the shell tool.
+   * The agent can only run these commands.
+   */
+  shellAllowlist: [
+    'ls',
+    'cat',
+    'echo',
+    'pwd',
+    'find',
+    'grep',
+    'rg',
+    'head',
+    'tail',
+    'wc',
+    'node',
+    'npm',
+    'pnpm',
+    'yarn',
+    'npx',
+    'tsc',
+    'git',
+  ],
+} as const;
+
+/**
+ * MCP & Skills configuration.
+ *
+ * Kept outside the `as const` block so they can be plain, mutable paths.
+ */
+export const extensions = {
+  /** Path to the MCP server config file (relative to project root). */
+  mcpConfigPath: path.resolve(
+    /* turbopackIgnore: true */ process.env.AGENT_MCP_CONFIG ??
+      path.join(process.cwd(), 'mcp.json'),
+  ),
+
+  /** Directory scanned for `<name>/SKILL.md` files. */
+  skillsDir: path.resolve(
+    /* turbopackIgnore: true */ process.env.AGENT_SKILLS_DIR ??
+      path.join(process.cwd(), 'skills'),
+  ),
+} as const;
