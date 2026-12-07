@@ -52,7 +52,7 @@ AGENT_MODEL=gpt-4o-mini
 | `npm run dev` | start the dev server |
 | `npm run build` | production build |
 | `npm run typecheck` | TypeScript type check |
-| `npm test` | sandbox safety checks |
+| `npm test` | sandbox, session store, history trim and stream buffer checks |
 | `node examples/mcp-server.mjs` | start the example MCP server (port 3001) |
 
 ## Subagents (`task` tool)
@@ -147,6 +147,26 @@ npm run dev                         # terminal 2
 
 Ask the agent: *"Roll 3 dice for me"* — it will call `demo__roll_dice`.
 
+## Sessions
+
+Chat history is persisted per user in `users/<userId>/sessions.db` (SQLite):
+a `sessions` table and a `messages` table. A turn replaces that Session's
+message rows in one transaction; the server writes when a reply starts and again
+when the stream ends, so a refresh mid-reply keeps both the question and
+everything generated so far.
+
+Generation is decoupled from the HTTP response: the server buffers the stream in
+memory and `GET /api/chat/<sessionId>/stream` replays it and follows along, so
+reloading the page resumes an in-flight reply (`useChat().resumeStream()`).
+
+Limits, by design: the buffer lives in process memory (5 minutes after a reply
+ends, the first 2 MB of a reply, lost on dev restart), and `Stop` sends
+`DELETE /api/chat/<sessionId>/stream` to abort the server-side run. Two tabs on
+the same Session are last-write-wins.
+
+Only the last 8 messages keep their tool results when sent back to the model;
+older tool calls are shown in the UI but not replayed.
+
 ## Skills
 
 Skills are reusable instruction packs, à la Claude Skills. Each skill is a
@@ -179,13 +199,20 @@ Bundled examples: `commit-messages`, `code-review`.
 ```
 app/
   api/chat/route.ts     # streaming agent endpoint (SSE via UIMessageStream)
-  Chat.tsx              # chat UI with tool cards
+  api/chat/[id]/stream/route.ts  # replay / abort a session's live stream
+  api/sessions/         # list, read, rename, delete sessions
+  Chat.tsx              # chat UI with tool cards + session switcher
   page.tsx / layout.tsx
 src/
   config.ts             # model, sandbox root, limits, allow-lists, extension paths
   agent/
     loop.ts             # core streamText agent loop (+ MCP tool merge)
     prompt.ts           # system prompt (+ skills index, MCP tools)
+    history.ts          # drop old tool results before sending history
+    active-streams.ts   # in-memory stream buffer + subscribers for resume
+  sessions/
+    types.ts            # Session / SessionMeta
+    store.ts            # SQLite persistence (node:sqlite)
   tools/
     fs.ts               # read/write/edit/list
     search.ts           # glob/grep

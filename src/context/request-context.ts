@@ -29,6 +29,8 @@ export interface RequestContext {
   userMcpConfigPath: string;
   /** Per-user MCP OAuth token directory: <base>/users/<id>/mcp-auth */
   mcpAuthDir: string;
+  /** Per-user SQLite database holding Sessions: <base>/users/<id>/sessions.db */
+  sessionsDbPath: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -58,6 +60,7 @@ export function buildContext(userId: string, baseDir: string): RequestContext {
     globalMcpConfigPath: path.join(base, 'mcp.json'),
     userMcpConfigPath: path.join(userRoot, 'mcp.json'),
     mcpAuthDir: path.join(userRoot, 'mcp-auth'),
+    sessionsDbPath: path.join(userRoot, 'sessions.db'),
   };
 }
 

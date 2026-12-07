@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx src/lib/sandbox.test.ts"
+    "test": "tsx src/lib/sandbox.test.ts && tsx src/sessions/store.test.ts && tsx src/agent/history.test.ts && tsx src/agent/active-streams.test.ts"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.94",

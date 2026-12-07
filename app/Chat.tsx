@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import {
   DefaultChatTransport,
@@ -8,6 +8,7 @@ import {
   type UIMessage,
 } from 'ai';
 import type { AgentTools } from '@/tools';
+import type { SessionMeta } from '@/sessions/types';
 import McpSettings from './McpSettings';
 
 /**
@@ -521,14 +522,26 @@ export default function Chat() {
     setUserIdDraft(initial);
   }, []);
 
-  const { messages, sendMessage, status, stop, error, addToolOutput, setMessages } = useChat({
+  const [sessions, setSessions] = useState<SessionMeta[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const loadedFor = useRef<string | null>(null);
+
+  const { messages, sendMessage, status, stop, error, addToolOutput, setMessages, resumeStream } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
       // Attach the current user id to every request (POST + any GET).
       headers: () => {
         const headers: Record<string, string> = {};
         if (userId) headers['x-user-id'] = userId;
+        const sid = sessionIdRef.current;
+        if (sid) headers['x-session-id'] = sid;
         return headers;
+      },
+      prepareReconnectToStreamRequest: ({ api, headers }) => {
+        const sid = sessionIdRef.current;
+        // resumeStream() is only called with a session id; keep the default otherwise.
+        return sid ? { api: `/api/chat/${sid}/stream`, headers } : { api, headers };
       },
     }),
     // Resume the agent loop only when the last step's tool calls are ALL
@@ -556,6 +569,75 @@ export default function Chat() {
   const [metaOpen, setMetaOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const refreshSessions = useCallback(async () => {
+    const res = await fetch('/api/sessions', { headers: userId ? { 'x-user-id': userId } : {} });
+    if (!res.ok) return;
+    const data = await res.json();
+    setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+  }, [userId]);
+
+  // 历史里已回答的 ask_user 不应触发自动续跑，否则刷新会多发一轮请求。
+  const markAnsweredAsks = useCallback((history: UIMessage[]) => {
+    for (const m of history) {
+      for (const p of m.parts) {
+        if (p.type === 'tool-ask_user' && p.toolCallId) handledAsks.current.add(p.toolCallId);
+      }
+    }
+  }, []);
+
+  const openSession = useCallback(async (id: string) => {
+    const res = await fetch(`/api/sessions/${id}`, { headers: userId ? { 'x-user-id': userId } : {} });
+    if (!res.ok) return;
+    const data = await res.json();
+    const loaded: UIMessage[] = Array.isArray(data.session?.messages) ? data.session.messages : [];
+    sessionIdRef.current = id;
+    setSessionId(id);
+    handledAsks.current.clear();
+    markAnsweredAsks(loaded);
+    setMessages(loaded);
+    // Resume silently: 204 means nothing is in flight and status returns to ready.
+    try {
+      await resumeStream();
+    } catch {
+      /* keep the saved messages */
+    }
+  }, [userId, setMessages, markAnsweredAsks, resumeStream]);
+
+  const startNewSession = useCallback(() => {
+    sessionIdRef.current = null;
+    setSessionId(null);
+    handledAsks.current.clear();
+    setMessages([]);
+  }, [setMessages]);
+
+  const ensureSessionId = useCallback(() => {
+    if (!sessionIdRef.current) {
+      sessionIdRef.current = crypto.randomUUID();
+      setSessionId(sessionIdRef.current);
+    }
+    return sessionIdRef.current;
+  }, []);
+
+  const removeSession = useCallback(async (id: string) => {
+    await fetch(`/api/sessions/${id}`, {
+      method: 'DELETE',
+      headers: userId ? { 'x-user-id': userId } : {},
+    });
+    await refreshSessions();
+    if (sessionIdRef.current === id) startNewSession();
+  }, [userId, refreshSessions, startNewSession]);
+
+  const stopAndAbort = useCallback(() => {
+    stop();
+    const sid = sessionIdRef.current;
+    if (sid) {
+      void fetch(`/api/chat/${sid}/stream`, {
+        method: 'DELETE',
+        headers: userId ? { 'x-user-id': userId } : {},
+      });
+    }
+  }, [stop, userId]);
 
   const handleAskSubmit = (answers: { toolCallId: string; answer: string }[]) => {
     // Submit ALL answers in one synchronous burst so every ask_user tool call
@@ -591,6 +673,49 @@ export default function Chat() {
       });
     return () => controller.abort();
   }, [userId, mcpOpen]);
+
+  // 用户变化时重置为空白，再恢复该用户最近更新的 Session 并接回活动流。
+  useEffect(() => {
+    const key = userId || 'default';
+    if (loadedFor.current === key) return;
+    loadedFor.current = key;
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setMessages([]);
+    handledAsks.current.clear();
+    let cancelled = false;
+    void (async () => {
+      const headers: Record<string, string> = userId ? { 'x-user-id': userId } : {};
+      const res = await fetch('/api/sessions', { headers });
+      if (!res.ok || cancelled) return;
+      const data = await res.json();
+      const list: SessionMeta[] = Array.isArray(data.sessions) ? data.sessions : [];
+      if (cancelled) return;
+      setSessions(list);
+      if (!list[0]) return;
+      const one = await fetch(`/api/sessions/${list[0].id}`, { headers });
+      if (!one.ok || cancelled) return;
+      const detail = await one.json();
+      const loaded: UIMessage[] = Array.isArray(detail.session?.messages) ? detail.session.messages : [];
+      sessionIdRef.current = list[0].id;
+      setSessionId(list[0].id);
+      markAnsweredAsks(loaded);
+      setMessages(loaded);
+      // Reattach to an in-flight reply; 204 leaves status ready.
+      try {
+        await resumeStream();
+      } catch {
+        /* offline or no active stream: keep saved messages */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, setMessages, resumeStream, markAnsweredAsks]);
+
+  useEffect(() => {
+    if (status === 'ready') void refreshSessions();
+  }, [status, refreshSessions]);
 
   // Switch user: persist, clear the conversation (messages belong to the old
   // user's context), and reset the resumed-ask bookkeeping.
@@ -634,6 +759,40 @@ export default function Chat() {
         </div>
         <div className="workspace" title={workspace}>
           {workspace ? `workspace: ${workspace}` : 'loading workspace…'}
+        </div>
+        <div className="session-bar">
+          <select
+            className="session-select"
+            value={sessionId ?? ''}
+            onChange={(e) => {
+              const id = e.target.value;
+              if (id) void openSession(id);
+            }}
+            disabled={busy}
+            title="切换会话"
+          >
+            <option value="">{sessions.length ? '（新对话）' : '（暂无会话）'}</option>
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="btn-secondary" onClick={startNewSession} disabled={busy}>
+            新对话
+          </button>
+          {sessionId && (
+            <button
+              type="button"
+              className="link-btn danger"
+              onClick={() => {
+                if (window.confirm('删除这个会话？此操作不可恢复。')) void removeSession(sessionId);
+              }}
+              disabled={busy}
+            >
+              删除
+            </button>
+          )}
         </div>
         <form
           className="user-switcher"
@@ -716,7 +875,14 @@ export default function Chat() {
             </p>
             <div className="suggestions">
               {suggestions.map((s) => (
-                <button key={s} className="suggestion" onClick={() => sendMessage({ text: s })}>
+                <button
+                  key={s}
+                  className="suggestion"
+                  onClick={() => {
+                    ensureSessionId();
+                    sendMessage({ text: s });
+                  }}
+                >
                   {s}
                 </button>
               ))}
@@ -770,6 +936,7 @@ export default function Chat() {
         onSubmit={(e) => {
           e.preventDefault();
           if (input.trim() && !busy) {
+            ensureSessionId();
             sendMessage({ text: input });
             setInput('');
           }
@@ -791,7 +958,7 @@ export default function Chat() {
           }}
         />
         {busy ? (
-          <button type="button" className="btn stop" onClick={stop}>
+          <button type="button" className="btn stop" onClick={stopAndAbort}>
             Stop
           </button>
         ) : (

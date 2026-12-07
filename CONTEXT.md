@@ -1,0 +1,24 @@
+# vercel-agent
+
+A local, single-operator agent app. Each `userId` gets an isolated workspace,
+skills, MCP config and (from now on) conversations; isolation is a convenience
+for a trusted local operator, not authentication.
+
+## Language
+
+**Session**:
+One complete conversation — an ordered sequence of Messages plus a title and
+timestamps. A user can have many Sessions; a Session belongs to exactly one user.
+_Avoid_: conversation, thread, chat
+
+**Message**:
+One AI SDK `UIMessage` inside a Session (user or assistant, including tool calls
+and data parts). Messages are ordered within their Session and are the unit of
+persistence.
+_Avoid_: turn, entry, event, record
+
+**userId**:
+A label identifying one isolated space (workspace, skills, MCP config, Sessions).
+It is a local isolation key for a trusted operator, never an authentication
+identity.
+_Avoid_: account, login, tenant, owner

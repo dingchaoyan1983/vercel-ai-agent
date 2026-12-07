@@ -36,7 +36,7 @@ async function getAllTools(): Promise<ToolSet> {
  * streamText agent loop — its `stream()` returns the same `StreamTextResult`,
  * so streaming/data parts keep working unchanged.
  */
-export async function runAgent(messages: UIMessage[]) {
+export async function runAgent(messages: UIMessage[], abortSignal?: AbortSignal) {
   const [modelMessages, allTools, mcpStatus] = await Promise.all([
     convertToModelMessages(messages),
     getAllTools(),
@@ -54,5 +54,5 @@ export async function runAgent(messages: UIMessage[]) {
     temperature: 0.2,
   });
 
-  return agent.stream({ messages: modelMessages });
+  return agent.stream({ messages: modelMessages, abortSignal });
 }

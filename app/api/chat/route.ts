@@ -3,9 +3,13 @@ import {
   createUIMessageStreamResponse,
   toUIMessageStream,
   type UIMessage,
+  type UIMessageChunk,
 } from 'ai';
 import { runAgent } from '@/agent/loop';
 import { runWithWriter } from '@/agent/stream-context';
+import { createStream, finishStream, pushChunk, subscribe } from '@/agent/active-streams';
+import { trimHistory } from '@/agent/history';
+import { isValidSessionId, saveSession } from '@/sessions/store';
 import { config, extensions } from '@/config';
 import { mcpPool } from '@/mcp/manager';
 import { loadSkills } from '@/skills';
@@ -58,29 +62,68 @@ export async function POST(req: Request) {
   const ctx = contextFor(resolveUserId(req));
   await ensureContextDirs(ctx);
 
-  // Wrap the agent run in a UI message stream so tools (like the `task`
-  // subagent tool) can write data parts (e.g. `data-subagent`) into the stream.
-  // Everything runs inside the per-user request context (workspace, skills,
-  // MCP config/tokens).
+  const sessionHeader = req.headers.get('x-session-id');
+  const sessionId = isValidSessionId(sessionHeader) ? sessionHeader : null;
+
+  // Persist the user's message immediately, so a refresh mid-reply still shows it.
+  if (sessionId) {
+    try {
+      saveSession(ctx.sessionsDbPath, sessionId, messages);
+    } catch (error) {
+      console.error('[sessions] initial save failed:', error);
+    }
+  }
+
+  const entry = sessionId ? createStream(sessionId, ctx.userId) : null;
+
   const stream = createUIMessageStream({
+    originalMessages: messages,
+    onEnd: ({ messages: finalMessages }) => {
+      if (sessionId) {
+        try {
+          saveSession(ctx.sessionsDbPath, sessionId, finalMessages);
+        } catch (error) {
+          console.error('[sessions] save failed:', error);
+        }
+      }
+      if (entry) finishStream(entry);
+    },
+    onError: (error) => {
+      if (entry) finishStream(entry);
+      return error instanceof Error ? `Agent error: ${error.message}` : String(error);
+    },
     execute: async ({ writer }) => {
       await runWithContext(ctx, () =>
         runWithWriter(writer, async () => {
-          const result = await runAgent(messages);
+          const result = await runAgent(trimHistory(messages), entry?.abortController.signal);
           writer.merge(toUIMessageStream({ stream: result.stream }));
         }),
       );
     },
-    onError: (error) =>
-      error instanceof Error ? `Agent error: ${error.message}` : String(error),
   });
 
-  return createUIMessageStreamResponse({
-    stream,
-    headers: {
-      'x-agent-workspace': ctx.workspaceRoot,
-    },
-  });
+  const headers = { 'x-agent-workspace': ctx.workspaceRoot };
+
+  if (!entry) {
+    return createUIMessageStreamResponse({ stream, headers });
+  }
+
+  // Detach generation from the response: consume in the background, buffer and
+  // broadcast. The HTTP response is just the first subscriber.
+  void stream
+    .pipeTo(
+      new WritableStream<UIMessageChunk>({
+        write: (chunk) => pushChunk(entry, chunk),
+        close: () => finishStream(entry),
+        abort: () => finishStream(entry),
+      }),
+    )
+    .catch((error) => {
+      console.error('[streams] background consume failed:', error);
+      finishStream(entry);
+    });
+
+  return createUIMessageStreamResponse({ stream: subscribe(entry), headers });
 }
 
 // Expose this user's workspace root, MCP status and effective skills.
