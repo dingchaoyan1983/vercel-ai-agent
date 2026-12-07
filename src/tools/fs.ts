@@ -3,7 +3,7 @@ import { z } from 'zod';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '@/config';
-import { safePath, toRelative } from '@/lib/sandbox';
+import { safePath, toRelative, workspaceRoot } from '@/lib/sandbox';
 import { ignoreGlobs } from '@/lib/fs-utils';
 
 export const readFileTool = tool({
@@ -41,7 +41,7 @@ export const readFileTool = tool({
 
     const truncated = start + limit < lines.length;
     return [
-      `File: ${toRelative(config.workspaceRoot, abs)} (${lines.length} lines)`,
+      `File: ${toRelative(workspaceRoot(), abs)} (${lines.length} lines)`,
       truncated ? `(showing lines ${offset}-${start + limit})` : '',
       numbered,
     ]
@@ -62,7 +62,7 @@ export const writeFileTool = tool({
     await fs.mkdir(path.dirname(abs), { recursive: true });
     await fs.writeFile(abs, content, 'utf8');
     return `Wrote ${Buffer.byteLength(content)} bytes to ${toRelative(
-      config.workspaceRoot,
+      workspaceRoot(),
       abs,
     )}.`;
   },
@@ -92,7 +92,7 @@ export const editFileTool = tool({
 
     const updated = original.replace(oldString, newString);
     await fs.writeFile(abs, updated, 'utf8');
-    return `Edited ${toRelative(config.workspaceRoot, abs)} (${
+    return `Edited ${toRelative(workspaceRoot(), abs)} (${
       Buffer.byteLength(updated) - Buffer.byteLength(original)
     } bytes delta).`;
   },
@@ -120,7 +120,7 @@ export const listDirTool = tool({
       })
       .map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
 
-    const rel = toRelative(config.workspaceRoot, abs);
+    const rel = toRelative(workspaceRoot(), abs);
     return `Directory: ${rel}\n${lines.join('\n') || '(empty)'}`;
   },
 });

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import matter from 'gray-matter';
-import { extensions } from '@/config';
+import { getContext } from '@/context/request-context';
 
 export interface Skill {
   /** Unique skill name (from frontmatter, fallback to folder name). */
@@ -12,31 +12,29 @@ export interface Skill {
   content: string;
   /** Absolute path to the SKILL.md file. */
   filePath: string;
+  /** Where this skill came from. */
+  source: 'global' | 'user';
 }
 
 /**
- * Scan the skills directory for `<name>/SKILL.md` files and parse them.
- * Each SKILL.md uses YAML frontmatter:
- *
- *   ---
- *   name: my-skill
- *   description: When to use this skill
- *   ---
- *   Full instructions here...
+ * Scan a single skills directory for `<name>/SKILL.md` files.
+ * Missing directory → empty list.
  */
-export async function loadSkills(): Promise<Skill[]> {
+async function scanSkillsDir(
+  dir: string,
+  source: 'global' | 'user',
+): Promise<Skill[]> {
   let entries: string[];
   try {
-    entries = await fs.readdir(extensions.skillsDir);
+    entries = await fs.readdir(dir);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
 
   const skills: Skill[] = [];
-
   for (const entry of entries) {
-    const filePath = path.join(extensions.skillsDir, entry, 'SKILL.md');
+    const filePath = path.join(dir, entry, 'SKILL.md');
     let raw: string;
     try {
       raw = await fs.readFile(filePath, 'utf8');
@@ -45,10 +43,7 @@ export async function loadSkills(): Promise<Skill[]> {
     }
 
     const parsed = matter(raw);
-    const data = parsed.data as {
-      name?: unknown;
-      description?: unknown;
-    };
+    const data = parsed.data as { name?: unknown; description?: unknown };
     const name =
       typeof data.name === 'string' && data.name.trim()
         ? data.name.trim()
@@ -61,10 +56,30 @@ export async function loadSkills(): Promise<Skill[]> {
       description,
       content: parsed.content.trim(),
       filePath,
+      source,
     });
   }
+  return skills;
+}
 
-  return skills.sort((a, b) => a.name.localeCompare(b.name));
+/**
+ * Load the effective skills for the current request: the GLOBAL skills merged
+ * with the CURRENT USER's skills. When a user skill shares a name with a
+ * global one, the user's version OVERRIDES the global one.
+ */
+export async function loadSkills(): Promise<Skill[]> {
+  const ctx = getContext();
+  const [globalSkills, userSkills] = await Promise.all([
+    scanSkillsDir(ctx.globalSkillsDir, 'global'),
+    scanSkillsDir(ctx.userSkillsDir, 'user'),
+  ]);
+
+  // Person overrides global by name.
+  const byName = new Map<string, Skill>();
+  for (const s of globalSkills) byName.set(s.name, s);
+  for (const s of userSkills) byName.set(s.name, s);
+
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

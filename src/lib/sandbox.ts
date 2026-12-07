@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { config } from '@/config';
+import { getContext } from '@/context/request-context';
 
 export class SandboxError extends Error {
   constructor(message: string) {
@@ -54,10 +55,16 @@ export function toRelative(root: string, absolute: string): string {
 
 /**
  * Convenience wrapper: resolve + check blocked segments in one call.
+ * Uses the CURRENT REQUEST's workspace root (per-user isolation).
  */
 export function safePath(unsafePath: string): string {
   assertNotBlocked(unsafePath);
-  return resolveInside(config.workspaceRoot, unsafePath);
+  return resolveInside(getContext().workspaceRoot, unsafePath);
+}
+
+/** The current request's workspace root (per-user). */
+export function workspaceRoot(): string {
+  return getContext().workspaceRoot;
 }
 
 export function isSandboxError(error: unknown): error is SandboxError {

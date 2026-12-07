@@ -3,16 +3,27 @@ import type { ToolSet } from 'ai';
 import type { UIMessage } from 'ai';
 import { config } from '@/config';
 import { tools } from '@/tools';
-import { mcpManager } from '@/mcp/manager';
+import { mcpPool } from '@/mcp/manager';
+import { getContext } from '@/context/request-context';
 import { getModel } from './model';
 import { systemPrompt } from './prompt';
 
+/** Resolve the current request's MCP manager from the per-user pool. */
+function currentMcpManager() {
+  const ctx = getContext();
+  return mcpPool.forUser(ctx.userId, {
+    globalConfigPath: ctx.globalMcpConfigPath,
+    userConfigPath: ctx.userMcpConfigPath,
+    authDir: ctx.mcpAuthDir,
+  });
+}
+
 /**
- * Merge built-in tools with tools discovered from MCP servers.
- * MCP failures are non-fatal: built-in tools still work.
+ * Merge built-in tools with tools discovered from the current user's MCP
+ * servers. MCP failures are non-fatal: built-in tools still work.
  */
 async function getAllTools(): Promise<ToolSet> {
-  const mcpTools = await mcpManager.getTools();
+  const mcpTools = await currentMcpManager().getTools();
   return { ...tools, ...mcpTools };
 }
 
@@ -29,7 +40,7 @@ export async function runAgent(messages: UIMessage[]) {
   const [modelMessages, allTools, mcpStatus] = await Promise.all([
     convertToModelMessages(messages),
     getAllTools(),
-    mcpManager.getStatus(),
+    currentMcpManager().getStatus(),
   ]);
 
   const agent = new ToolLoopAgent({

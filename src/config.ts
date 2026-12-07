@@ -82,13 +82,24 @@ export const config = {
  * Kept outside the `as const` block so they can be plain, mutable paths.
  */
 export const extensions = {
-  /** Path to the MCP server config file (relative to project root). */
+  /**
+   * Base directory for all agent storage. Under it live:
+   *   skills/            (global skills)
+   *   mcp.json           (global MCP config)
+   *   users/<id>/        (per-user skills/, mcp.json, mcp-auth/, workspace/)
+   */
+  baseDir: path.resolve(
+    /* turbopackIgnore: true */ process.env.AGENT_BASE_DIR ??
+      process.cwd(),
+  ),
+
+  /** Path to the GLOBAL MCP server config file (relative to base dir). */
   mcpConfigPath: path.resolve(
     /* turbopackIgnore: true */ process.env.AGENT_MCP_CONFIG ??
       path.join(process.cwd(), 'mcp.json'),
   ),
 
-  /** Directory scanned for `<name>/SKILL.md` files. */
+  /** Directory scanned for GLOBAL `<name>/SKILL.md` files. */
   skillsDir: path.resolve(
     /* turbopackIgnore: true */ process.env.AGENT_SKILLS_DIR ??
       path.join(process.cwd(), 'skills'),

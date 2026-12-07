@@ -2,34 +2,30 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport, type UIMessage } from 'ai';
+import {
+  DefaultChatTransport,
+  lastAssistantMessageIsCompleteWithToolCalls,
+  type UIMessage,
+} from 'ai';
 import type { AgentTools } from '@/tools';
 
 /**
- * Auto-resume the agent loop ONLY when the user has just answered a client-side
- * `ask_user` tool. We must NOT resume for server-side tools (they already ran in
- * the same turn), and we must NOT resume again for an ask_user that was already
- * handled (otherwise the request re-sends endlessly).
- *
- * `handled` is the set of toolCallIds we've already acted on; the caller updates
- * it when returning true.
+ * Collect the toolCallIds of all `ask_user` parts in the last assistant
+ * message's last step that are answered (have output).
  */
-function findPendingAskAnswer(
-  messages: UIMessage[],
-  handled: Set<string>,
-): string | undefined {
+function answeredAskIds(messages: UIMessage[]): string[] {
   const last = messages[messages.length - 1];
-  if (!last || last.role !== 'assistant') return undefined;
+  if (!last || last.role !== 'assistant') return [];
+  const ids: string[] = [];
   for (const p of last.parts) {
     if (p.type !== 'tool-ask_user') continue;
     const part = p as { toolCallId?: string; state?: string };
-    const id = part.toolCallId;
-    if (!id || handled.has(id)) continue;
+    if (!part.toolCallId) continue;
     if (part.state === 'output-available' || part.state === 'output-error') {
-      return id;
+      ids.push(part.toolCallId);
     }
   }
-  return undefined;
+  return ids;
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -127,110 +123,169 @@ interface AskUserInput {
 const CANCELLED = '__CANCELLED__';
 
 /**
- * Interactive card for the `ask_user` client-side tool.
- * Renders the question, optional option buttons, and a free-text answer box.
- * On submit it calls `onAnswer` which wires into `addToolOutput`.
+ * A single question's draft state + body (options + custom input), WITHOUT its
+ * own submit/cancel buttons. The parent form owns the shared Confirm/Cancel.
  */
-function AskUserCard({
+function AskQuestionBody({
   input,
-  answered,
-  answerText,
-  onAnswer,
-  onCancel,
+  selected,
+  custom,
+  onToggle,
+  onCustomChange,
 }: {
   input: AskUserInput;
-  answered: boolean;
-  answerText?: string;
-  onAnswer: (answer: string) => void;
-  onCancel: () => void;
+  selected: string[];
+  custom: string;
+  onToggle: (opt: string) => void;
+  onCustomChange: (value: string) => void;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [custom, setCustom] = useState('');
-
   const options = Array.isArray(input.options) ? input.options : [];
-  const allowMultiple = input.allowMultiple === true;
+  return (
+    <div className="ask-body">
+      {input.context && <div className="ask-context">{input.context}</div>}
+      <div className="ask-question">
+        {input.question ?? 'Your input is required.'}
+      </div>
+      {options.length > 0 && (
+        <div className="ask-options">
+          {options.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              className={`ask-option ${selected.includes(opt) ? 'selected' : ''}`}
+              onClick={() => onToggle(opt)}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      )}
+      <input
+        type="text"
+        className="ask-custom-input"
+        placeholder={
+          options.length > 0 ? 'Or type a custom answer…' : 'Type your answer…'
+        }
+        value={custom}
+        onChange={(e) => onCustomChange(e.target.value)}
+      />
+    </div>
+  );
+}
 
-  const submit = () => {
-    const parts: string[] = [];
-    if (selected.length > 0) parts.push(selected.join(', '));
-    if (custom.trim()) parts.push(custom.trim());
-    const answer = parts.join(' | ') || custom.trim();
-    if (answer) onAnswer(answer);
+/**
+ * A group of `ask_user` questions rendered as ONE form with a single shared
+ * Confirm / Cancel. Users fill in all questions, then submit together.
+ */
+function AskUserForm({
+  items,
+  onSubmit,
+  onCancelAll,
+}: {
+  items: { toolCallId: string; input: AskUserInput }[];
+  onSubmit: (answers: { toolCallId: string; answer: string }[]) => void;
+  onCancelAll: () => void;
+}) {
+  // draft[ toolCallId ] = { selected: string[], custom: string }
+  const [draft, setDraft] = useState<
+    Record<string, { selected: string[]; custom: string }>
+  >(() =>
+    Object.fromEntries(items.map((it) => [it.toolCallId, { selected: [], custom: '' }])),
+  );
+
+  const toggle = (id: string, opt: string, allowMultiple: boolean) => {
+    setDraft((prev) => {
+      const cur = prev[id] ?? { selected: [], custom: '' };
+      const selected = allowMultiple
+        ? cur.selected.includes(opt)
+          ? cur.selected.filter((o) => o !== opt)
+          : [...cur.selected, opt]
+        : [opt];
+      return { ...prev, [id]: { ...cur, selected } };
+    });
   };
 
-  const toggle = (opt: string) => {
-    if (allowMultiple) {
-      setSelected((prev) =>
-        prev.includes(opt) ? prev.filter((o) => o !== opt) : [...prev, opt],
-      );
-    } else {
-      setSelected([opt]);
-    }
+  const setCustom = (id: string, custom: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] ?? { selected: [], custom: '' }), custom },
+    }));
+  };
+
+  const answerOf = (id: string): string => {
+    const d = draft[id] ?? { selected: [], custom: '' };
+    const parts: string[] = [];
+    if (d.selected.length > 0) parts.push(d.selected.join(', '));
+    if (d.custom.trim()) parts.push(d.custom.trim());
+    return parts.join(' | ') || d.custom.trim();
+  };
+
+  // Require every question to be answered (either an option or custom text).
+  const allAnswered = items.every((it) => answerOf(it.toolCallId).length > 0);
+
+  const confirm = () => {
+    if (!allAnswered) return;
+    onSubmit(items.map((it) => ({ toolCallId: it.toolCallId, answer: answerOf(it.toolCallId) })));
   };
 
   return (
     <div className="ask-card">
       <div className="ask-head">
         <span className="ask-icon">?</span>
-        <span className="ask-label">Agent needs your input</span>
+        <span className="ask-label">
+          {items.length > 1
+            ? `Agent needs your input (${items.length} questions)`
+            : 'Agent needs your input'}
+        </span>
       </div>
-      {input.context && <div className="ask-context">{input.context}</div>}
-      <div className="ask-question">{input.question ?? 'Your input is required.'}</div>
 
-      {answered ? (
-        <div className={`ask-answered ${answerText === CANCELLED ? 'cancelled' : ''}`}>
-          {answerText === CANCELLED ? '✕ You cancelled this question' : `✓ You answered: ${answerText}`}
-        </div>
-      ) : (
-        <>
-          {options.length > 0 && (
-            <div className="ask-options">
-              {options.map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  className={`ask-option ${selected.includes(opt) ? 'selected' : ''}`}
-                  onClick={() => toggle(opt)}
-                >
-                  {opt}
-                </button>
-              ))}
-            </div>
+      {items.map((it, idx) => (
+        <div className="ask-item" key={it.toolCallId}>
+          {items.length > 1 && (
+            <div className="ask-item-index">{idx + 1} / {items.length}</div>
           )}
-          <div className="ask-custom">
-            <input
-              type="text"
-              placeholder={
-                options.length > 0 ? 'Or type a custom answer…' : 'Type your answer…'
-              }
-              value={custom}
-              onChange={(e) => setCustom(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary ask-cancel"
-              onClick={onCancel}
-              title="Skip this question; let the agent decide on its own"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn ask-submit"
-              disabled={selected.length === 0 && !custom.trim()}
-              onClick={submit}
-            >
-              Answer
-            </button>
-          </div>
-        </>
-      )}
+          <AskQuestionBody
+            input={it.input}
+            selected={draft[it.toolCallId]?.selected ?? []}
+            custom={draft[it.toolCallId]?.custom ?? ''}
+            onToggle={(opt) => toggle(it.toolCallId, opt, it.input.allowMultiple === true)}
+            onCustomChange={(v) => setCustom(it.toolCallId, v)}
+          />
+        </div>
+      ))}
+
+      <div className="ask-actions">
+        <button
+          type="button"
+          className="btn btn-secondary ask-cancel"
+          onClick={onCancelAll}
+          title="Skip all questions; let the agent decide on its own"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn ask-submit"
+          disabled={!allAnswered}
+          onClick={confirm}
+          title={allAnswered ? 'Submit all answers' : 'Answer every question first'}
+        >
+          {items.length > 1 ? 'Confirm all' : 'Answer'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A single already-answered ask_user, shown as a read-only summary line.
+ */
+function AnsweredAsk({ answerText }: { answerText?: string }) {
+  return (
+    <div className={`ask-answered ${answerText === CANCELLED ? 'cancelled' : ''}`}>
+      {answerText === CANCELLED
+        ? '✕ You cancelled this question'
+        : `✓ You answered: ${answerText}`}
     </div>
   );
 }
@@ -315,20 +370,48 @@ function SubagentCard({ data }: { data: SubagentData }) {
 
 function MessageView({
   message,
-  onAskAnswer,
-  onAskCancel,
-  skipAskIds,
+  onAskSubmit,
+  onAskCancelAll,
+  skipAnsweredIds,
 }: {
   message: UIMessage;
-  onAskAnswer: (toolCallId: string, answer: string) => void;
-  onAskCancel: (toolCallId: string) => void;
-  skipAskIds?: Set<string>;
+  onAskSubmit: (answers: { toolCallId: string; answer: string }[]) => void;
+  onAskCancelAll: (toolCallIds: string[]) => void;
+  skipAnsweredIds?: Set<string>;
 }) {
   const isUser = message.role === 'user';
 
   // useChat coalesces data parts with the same id into one part, so each
   // subtaskId appears once (carrying the latest full snapshot).
   const renderedSubagents = new Set<string>();
+
+  // Pre-scan: collect unanswered ask_user parts in THIS message and group them
+  // into a single form (rendered once, at the position of the first one).
+  // Answered asks are rendered inline as read-only summary lines.
+  type AskPart = {
+    toolCallId: string;
+    state: string;
+    input?: AskUserInput;
+    output?: unknown;
+  };
+  const unanswered: AskPart[] = [];
+  const firstUnansweredKey: string | undefined = (() => {
+    for (const p of message.parts) {
+      if (p.type !== 'tool-ask_user') continue;
+      const part = p as AskPart;
+      if (part.state !== 'output-available' && part.state !== 'output-error') {
+        return part.toolCallId;
+      }
+    }
+    return undefined;
+  })();
+  for (const p of message.parts) {
+    if (p.type !== 'tool-ask_user') continue;
+    const part = p as AskPart;
+    if (part.state !== 'output-available' && part.state !== 'output-error') {
+      unanswered.push(part);
+    }
+  }
 
   return (
     <div className={`msg ${isUser ? 'msg-user' : 'msg-assistant'}`}>
@@ -356,26 +439,26 @@ function MessageView({
             );
           }
           if (part.type === 'tool-ask_user') {
-            const p = part as {
-              toolCallId: string;
-              state: string;
-              input?: AskUserInput;
-              output?: unknown;
-            };
-            // Skip re-sent copies of an ask_user that earlier messages rendered.
-            if (skipAskIds?.has(p.toolCallId)) return null;
+            const p = part as AskPart;
             const answered =
               p.state === 'output-available' || p.state === 'output-error';
-            const answerText =
-              typeof p.output === 'string' ? p.output : undefined;
+            if (answered) {
+              if (skipAnsweredIds?.has(p.toolCallId)) return null;
+              const answerText =
+                typeof p.output === 'string' ? p.output : undefined;
+              return <AnsweredAsk key={p.toolCallId} answerText={answerText} />;
+            }
+            // Render the whole unanswered group once, at the first member.
+            if (p.toolCallId !== firstUnansweredKey) return null;
             return (
-              <AskUserCard
-                key={p.toolCallId}
-                input={p.input ?? {}}
-                answered={answered}
-                answerText={answerText}
-                onAnswer={(answer) => onAskAnswer(p.toolCallId, answer)}
-                onCancel={() => onAskCancel(p.toolCallId)}
+              <AskUserForm
+                key="ask-form"
+                items={unanswered.map((u) => ({
+                  toolCallId: u.toolCallId,
+                  input: u.input ?? {},
+                }))}
+                onSubmit={onAskSubmit}
+                onCancelAll={() => onAskCancelAll(unanswered.map((u) => u.toolCallId))}
               />
             );
           }
@@ -409,19 +492,56 @@ function MessageView({
   );
 }
 
+const USER_ID_KEY = 'agent_user_id';
+const VALID_USER_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function readInitialUserId(): string {
+  // URL ?userId= wins, then localStorage, then empty (server default).
+  if (typeof window === 'undefined') return '';
+  const fromUrl = new URLSearchParams(window.location.search).get('userId');
+  if (fromUrl && VALID_USER_ID.test(fromUrl)) return fromUrl;
+  const stored = window.localStorage.getItem(USER_ID_KEY);
+  if (stored && VALID_USER_ID.test(stored)) return stored;
+  return '';
+}
+
 export default function Chat() {
   // Track ask_user toolCallIds we've already resumed for, so a completed
   // ask_user part doesn't re-trigger an automatic request forever.
   const handledAsks = useRef<Set<string>>(new Set());
 
-  const { messages, sendMessage, status, stop, error, addToolOutput } = useChat({
-    transport: new DefaultChatTransport({ api: '/api/chat' }),
-    // Resume the agent loop only once, right after the user answers an
-    // `ask_user` question. Ask answers we've already resumed for are ignored.
-    sendAutomaticallyWhen: ({ messages }) => {
-      const pendingId = findPendingAskAnswer(messages, handledAsks.current);
-      if (!pendingId) return false;
-      handledAsks.current.add(pendingId);
+  // Per-user isolation: the current userId is sent as `x-user-id`. Empty means
+  // "let the server fall back to AGENT_DEFAULT_USER".
+  const [userId, setUserId] = useState<string>('');
+  const [userIdDraft, setUserIdDraft] = useState<string>('');
+  useEffect(() => {
+    const initial = readInitialUserId();
+    setUserId(initial);
+    setUserIdDraft(initial);
+  }, []);
+
+  const { messages, sendMessage, status, stop, error, addToolOutput, setMessages } = useChat({
+    transport: new DefaultChatTransport({
+      api: '/api/chat',
+      // Attach the current user id to every request (POST + any GET).
+      headers: () => {
+        const headers: Record<string, string> = {};
+        if (userId) headers['x-user-id'] = userId;
+        return headers;
+      },
+    }),
+    // Resume the agent loop only when the last step's tool calls are ALL
+    // resolved AND at least one of them is an `ask_user` we haven't resumed for
+    // yet. Requiring completeness prevents sending a request that still has
+    // unanswered ask_user calls (which throws AI_MissingToolResultsError).
+    sendAutomaticallyWhen: (options) => {
+      if (!lastAssistantMessageIsCompleteWithToolCalls(options)) return false;
+      const ids = answeredAskIds(options.messages);
+      if (ids.length === 0) return false;
+      // If every answered ask was already resumed for, don't loop.
+      const hasNew = ids.some((id) => !handledAsks.current.has(id));
+      if (!hasNew) return false;
+      for (const id of ids) handledAsks.current.add(id);
       return true;
     },
   });
@@ -429,30 +549,43 @@ export default function Chat() {
   const [workspace, setWorkspace] = useState<string>('');
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const handleAskAnswer = (toolCallId: string, answer: string) => {
-    addToolOutput({
-      tool: 'ask_user',
-      toolCallId,
-      output: answer,
-    });
+  const handleAskSubmit = (answers: { toolCallId: string; answer: string }[]) => {
+    // Submit ALL answers in one synchronous burst so every ask_user tool call
+    // has a result before the auto-resend re-evaluates (avoids partial sends).
+    for (const { toolCallId, answer } of answers) {
+      addToolOutput({ tool: 'ask_user', toolCallId, output: answer });
+    }
   };
 
-  const handleAskCancel = (toolCallId: string) => {
-    // Write the cancel sentinel as the tool result; the prompt tells the model
-    // to proceed on its own judgment (or stop) when it sees this.
-    addToolOutput({
-      tool: 'ask_user',
-      toolCallId,
-      output: CANCELLED,
-    });
+  const handleAskCancelAll = (toolCallIds: string[]) => {
+    // Cancel every question in the form with the sentinel result.
+    for (const toolCallId of toolCallIds) {
+      addToolOutput({ tool: 'ask_user', toolCallId, output: CANCELLED });
+    }
   };
 
   useEffect(() => {
-    fetch('/api/chat')
+    fetch('/api/chat', { headers: userId ? { 'x-user-id': userId } : {} })
       .then((r) => r.json())
       .then((d) => setWorkspace(d.workspaceRoot ?? ''))
       .catch(() => {});
-  }, []);
+  }, [userId]);
+
+  // Switch user: persist, clear the conversation (messages belong to the old
+  // user's context), and reset the resumed-ask bookkeeping.
+  const applyUserId = (raw: string) => {
+    const next = raw.trim();
+    if (next && !VALID_USER_ID.test(next)) {
+      window.alert('userId 只能包含字母、数字、下划线和短横线（1-64 位）');
+      return;
+    }
+    window.localStorage.setItem(USER_ID_KEY, next);
+    handledAsks.current.clear();
+    setMessages([]);
+    setWorkspace('');
+    setUserId(next);
+    setUserIdDraft(next);
+  };
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
@@ -475,6 +608,29 @@ export default function Chat() {
         <div className="workspace" title={workspace}>
           {workspace ? `workspace: ${workspace}` : 'loading workspace…'}
         </div>
+        <form
+          className="user-switcher"
+          onSubmit={(e) => {
+            e.preventDefault();
+            applyUserId(userIdDraft);
+          }}
+        >
+          <label htmlFor="user-id-input">用户</label>
+          <input
+            id="user-id-input"
+            value={userIdDraft}
+            onChange={(e) => setUserIdDraft(e.target.value)}
+            placeholder="default"
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <button type="submit" className="btn-secondary" disabled={busy}>
+            切换
+          </button>
+          <span className="user-current" title="当前 userId">
+            {userId || 'default'}
+          </span>
+        </form>
       </header>
 
       <div className="messages" ref={scrollRef}>
@@ -496,21 +652,23 @@ export default function Chat() {
         )}
 
         {(() => {
-          // Ask-cards can appear in multiple assistant messages (the original
-          // call plus re-sent messages that carry the history). Compute, ahead
-          // of rendering, which toolCallIds each message should SKIP so that
-          // each ask_user renders exactly once (in its first message). This is
-          // pure (no mutation during render).
+          // Answered ask summaries can appear again in re-sent messages. Dedupe
+          // across messages so each answered ask shows once (in its first
+          // message). Unanswered asks are grouped into a form and only exist in
+          // the latest message, so they need no dedupe here.
           const firstSeen = new Set<string>();
           const skipByMessage = new Map<string, Set<string>>();
           for (const m of messages) {
             const skip = new Set<string>();
             for (const part of m.parts) {
               if (part.type !== 'tool-ask_user') continue;
-              const id = (part as { toolCallId?: string }).toolCallId;
-              if (!id) continue;
-              if (firstSeen.has(id)) skip.add(id);
-              else firstSeen.add(id);
+              const p = part as { toolCallId?: string; state?: string };
+              if (!p.toolCallId) continue;
+              const isAnswered =
+                p.state === 'output-available' || p.state === 'output-error';
+              if (!isAnswered) continue;
+              if (firstSeen.has(p.toolCallId)) skip.add(p.toolCallId);
+              else firstSeen.add(p.toolCallId);
             }
             skipByMessage.set(m.id, skip);
           }
@@ -518,9 +676,9 @@ export default function Chat() {
             <MessageView
               key={m.id}
               message={m}
-              onAskAnswer={handleAskAnswer}
-              onAskCancel={handleAskCancel}
-              skipAskIds={skipByMessage.get(m.id)}
+              onAskSubmit={handleAskSubmit}
+              onAskCancelAll={handleAskCancelAll}
+              skipAnsweredIds={skipByMessage.get(m.id)}
             />
           ));
         })()}

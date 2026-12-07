@@ -1,7 +1,6 @@
 import { tool } from 'ai';
 import { z } from 'zod';
-import { config } from '@/config';
-import { safePath, toRelative } from '@/lib/sandbox';
+import { safePath, toRelative, workspaceRoot } from '@/lib/sandbox';
 import { globFiles, grepFiles } from '@/lib/fs-utils';
 
 export const globTool = tool({
@@ -15,7 +14,7 @@ export const globTool = tool({
     const cwd = safePath(searchRoot);
     const matches = await globFiles({ cwd, pattern });
     if (matches.length === 0) return 'No files matched.';
-    const rel = matches.map((m) => toRelative(config.workspaceRoot, m));
+    const rel = matches.map((m) => toRelative(workspaceRoot(), m));
     return rel.join('\n');
   },
 });
@@ -37,7 +36,7 @@ export const grepTool = tool({
     if (matches.length === 0) return 'No matches.';
     return matches
       .map(
-        (m) => `${toRelative(config.workspaceRoot, m.file)}:${m.line}: ${m.text.trim()}`,
+        (m) => `${toRelative(workspaceRoot(), m.file)}:${m.line}: ${m.text.trim()}`,
       )
       .join('\n');
   },

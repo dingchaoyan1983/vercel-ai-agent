@@ -12,7 +12,7 @@ import { z } from 'zod';
  */
 export const askUserTool = tool({
   description:
-    'Ask the user a clarifying question and wait for their answer. Use this when you are blocked by a decision that only the user can make (ambiguous requirements, destructive actions, choosing between approaches). Provide concise options when there are obvious choices; the user can also type a custom answer.',
+    'Ask the user a clarifying question and wait for their answer. Use this when you are blocked by decisions that only the user can make (ambiguous requirements, destructive actions, choosing between approaches). Provide concise options when there are obvious choices; the user can also type a custom answer. IMPORTANT: If you need several pieces of information, do NOT ask them one at a time across multiple turns. Instead, call this tool MULTIPLE TIMES IN THE SAME STEP (in parallel) — one call per question — so the user sees all questions at once and answers them together.',
   inputSchema: z.object({
     question: z.string().describe('The question to ask the user.'),
     options: z
