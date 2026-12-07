@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 
-const app = 'http://localhost:3000';
+const app = process.env.APP_URL ?? 'http://localhost:5173';
 const user = `mcp-check-${randomUUID()}`;
 const name = 'mock-oauth';
 let origin;

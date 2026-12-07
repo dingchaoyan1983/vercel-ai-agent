@@ -1,11 +1,10 @@
 node_modules/
-.next/
 out/
+client/dist/
 *.log
 .env.local
 .env
 .DS_Store
-next-env.d.ts
 tsconfig.tsbuildinfo
 
 # Per-user runtime data (workspaces, skills, MCP configs, OAuth tokens)

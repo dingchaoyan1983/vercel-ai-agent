@@ -13,7 +13,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 
-const PORT = Number(process.env.MCP_PORT ?? 3001);
+const PORT = Number(process.env.MCP_PORT ?? 3002);
 const MCP_PATH = '/mcp';
 
 function createMcpServer() {

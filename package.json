@@ -4,32 +4,43 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --hostname 127.0.0.1",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint",
-    "typecheck": "tsc --noEmit",
-    "test": "tsx src/lib/sandbox.test.ts && tsx src/sessions/store.test.ts && tsx src/agent/history.test.ts && tsx src/agent/active-streams.test.ts"
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "NODE_ENV=development tsx watch server/index.ts",
+    "dev:client": "vite --config client/vite.config.ts",
+    "build": "vite build --config client/vite.config.ts",
+    "start": "NODE_ENV=production tsx server/index.ts",
+    "typecheck": "tsc --noEmit && tsc -p client --noEmit",
+    "test": "tsx server/lib/sandbox.test.ts && tsx server/sessions/store.test.ts && tsx server/agent/history.test.ts && tsx server/agent/active-streams.test.ts",
+    "test:http": "tsx --test server/http/app.test.ts"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.94",
     "@ai-sdk/mcp": "^2.0.110",
     "@ai-sdk/openai": "^4.0.130",
     "@ai-sdk/react": "^4.0.196",
+    "@koa/router": "^15.7.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ai": "^7.1.1",
     "fast-glob": "^3.3.3",
     "gray-matter": "^4.0.3",
-    "next": "^16.5.0",
+    "koa": "^3.3.0",
+    "koa-send": "^5.0.1",
+    "koa-static": "^5.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/koa": "^3.0.4",
+    "@types/koa__router": "^12.0.5",
+    "@types/koa-send": "^4.1.6",
+    "@types/koa-static": "^4.0.4",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
   }
 }

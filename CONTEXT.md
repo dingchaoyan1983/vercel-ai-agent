@@ -22,3 +22,9 @@ A label identifying one isolated space (workspace, skills, MCP config, Sessions)
 It is a local isolation key for a trusted operator, never an authentication
 identity.
 _Avoid_: account, login, tenant, owner
+
+**Agent Engine**:
+The transport-independent runtime: model calls, tools, MCP servers, skills,
+Session storage and the message-stream events. HTTP layers only encode requests
+and responses around it.
+_Avoid_: agent core, runtime, backend logic

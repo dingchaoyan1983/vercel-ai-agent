@@ -1,17 +1,23 @@
-<!-- BEGIN:nextjs-agent-rules -->
+# AGENTS.md
 
-## This is NOT the Next.js you know
+## Layout
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+- `client/` — React + Vite + TypeScript UI (port 5173 in dev).
+- `server/` — Koa HTTP layer + Agent Engine (port 3001).
+- `shared/` — types used by both sides (Session, SessionMeta).
+- Data roots stay at the repository root: `users/`, `mcp.json`, `skills/`.
 
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+## Commands
 
-<!-- END:nextjs-agent-rules -->
+- `npm run dev` — Vite (5173, proxies `/api`) and `tsx watch server/index.ts` (3001).
+- `npm run typecheck` — server tsconfig, then `client/tsconfig.json`.
+- `npm test` — engine/store self-checks.
+- `npm run test:http` — Koa bridge route tests.
 
-<!-- BEGIN:nextjs-agent-upgrade -->
+## Rules
 
-## Next.js upgrade reminders
-
-Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
-
-<!-- END:nextjs-agent-upgrade -->
+- Keep the Agent Engine (`server/engine.ts`) free of HTTP-framework concerns. It
+  may return standard `Response` objects for the SSE stream, but must not import
+  Koa or read its context; the Koa layer only encodes requests and responses.
+- Keep the AI SDK `UIMessageStream` protocol and `/api` paths unchanged unless a
+  plan says otherwise.

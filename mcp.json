@@ -2,7 +2,7 @@
   "mcpServers": {
     "demo": {
       "type": "http",
-      "url": "http://localhost:3001/mcp",
+      "url": "http://localhost:3002/mcp",
       "enabled": true
     }
   }

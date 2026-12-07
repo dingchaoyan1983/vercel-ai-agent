@@ -4,8 +4,9 @@ An opencode-style autonomous coding agent built with the **Vercel AI SDK**.
 
 It runs a multi-step agent loop (`streamText` + tools + `stopWhen(stepCountIs)`)
 inside a **sandboxed workspace**, with tools for reading/editing files, searching
-code, and running allow-listed shell commands. The frontend is a Next.js chat UI
-that renders tool calls as collapsible cards.
+code, and running allow-listed shell commands. The frontend is a React + Vite
+chat UI that renders tool calls as collapsible cards; the backend is a Koa
+server around a transport-independent Agent Engine.
 
 ## Features
 
@@ -25,8 +26,14 @@ cp .env.example .env.local   # then set DEEPSEEK_API_KEY (or OPENAI_API_KEY)
 npm run dev
 ```
 
-Open http://localhost:3000. The agent operates inside `users/<userId>/workspace`
-under `AGENT_BASE_DIR`, which defaults to the project root.
+Open http://localhost:5173. Vite serves the client and proxies `/api` to the Koa
+server on `http://127.0.0.1:3001` (`npm run dev` starts both). The agent operates
+inside `users/<userId>/workspace` under `AGENT_BASE_DIR`, which defaults to the
+project root.
+
+For a production build, run `npm run build` then `npm start`; Koa serves
+`client/dist` and the API from the same origin on port 3001 (override with
+`PORT`).
 
 ### LLM provider
 
@@ -49,11 +56,14 @@ AGENT_MODEL=gpt-4o-mini
 
 | script | purpose |
 | --- | --- |
-| `npm run dev` | start the dev server |
-| `npm run build` | production build |
-| `npm run typecheck` | TypeScript type check |
+| `npm run dev` | Vite client (5173) + Koa server (3001) |
+| `npm run dev:client` / `npm run dev:server` | start one side only |
+| `npm run build` | build the client into `client/dist` |
+| `npm start` | serve `client/dist` + API from Koa (port 3001) |
+| `npm run typecheck` | server and client TypeScript checks |
 | `npm test` | sandbox, session store, history trim and stream buffer checks |
-| `node examples/mcp-server.mjs` | start the example MCP server (port 3001) |
+| `npm run test:http` | Koa bridge route tests |
+| `node examples/mcp-server.mjs` | start the example MCP server (port 3002) |
 
 ## Subagents (`task` tool)
 
@@ -71,10 +81,10 @@ The parent agent can delegate a self-contained subtask to an isolated
 
 Implementation notes:
 
-- `src/tools/task.ts` runs a nested `streamText` loop and writes full snapshots
+- `server/tools/task.ts` runs a nested `streamText` loop and writes full snapshots
   via `writer.write({ type: 'data-subagent', ... })`.
 - The stream writer is provided out-of-band via `AsyncLocalStorage`
-  (`src/agent/stream-context.ts`) because AI SDK 7's tool `execute` does not
+  (`server/agent/stream-context.ts`) because AI SDK 7's tool `execute` does not
   receive the writer directly.
 - The route wraps the agent in `createUIMessageStream` so the stream supports
   custom data parts.
@@ -103,7 +113,7 @@ Configure them in `mcp.json` at the project root:
   "mcpServers": {
     "demo": {
       "type": "http",
-      "url": "http://localhost:3001/mcp",
+      "url": "http://localhost:3002/mcp",
       "enabled": true
     }
   }
@@ -124,9 +134,9 @@ Open **MCP > 管理** in the chat header to add, edit, enable, disable or remove
 servers, reconnect and inspect their tools. Personal entries are stored in
 `users/<userId>/mcp.json` and override global entries of the same name.
 
-Enable OAuth on a server and select **授权**. The local callback is
-`http://localhost:3000/api/mcp/oauth/callback` when the app is opened at that
-origin. The flow uses authorization code with S256 PKCE and dynamic client
+Enable OAuth on a server and select **授权**. In development the callback is
+`http://localhost:5173/api/mcp/oauth/callback` (Vite proxies it to Koa); in
+production it is `http://localhost:3001/api/mcp/oauth/callback`. The flow uses authorization code with S256 PKCE and dynamic client
 registration when no client ID is configured. The provider must support the
 configured loopback callback. Tokens are stored separately per user, and the
 panel can show expiration and remove a locally saved token. Older token files
@@ -135,12 +145,12 @@ without an endpoint binding require reauthorization.
 Management is available only in local development. User switching is for a
 trusted local operator and is not login or tenant authentication; do not expose
 the dev server on a public interface. For a local OAuth smoke test, run
-`node examples/mcp-oauth-smoke.mjs` while the dev server is running on port 3000.
+`node examples/mcp-oauth-smoke.mjs` while the app is running (it targets port 5173).
 
 ### Try the example server
 
 ```bash
-node examples/mcp-server.mjs        # terminal 1: starts MCP server on :3001
+node examples/mcp-server.mjs        # terminal 1: starts MCP server on :3002
 # set "enabled": true for "demo" in mcp.json, then:
 npm run dev                         # terminal 2
 ```
@@ -159,8 +169,11 @@ Generation is decoupled from the HTTP response: the server buffers the stream in
 memory and `GET /api/chat/<sessionId>/stream` replays it and follows along, so
 reloading the page resumes an in-flight reply (`useChat().resumeStream()`).
 
-Limits, by design: the buffer lives in process memory (5 minutes after a reply
-ends, the first 2 MB of a reply, lost on dev restart), and `Stop` sends
+Limits, by design: the buffer lives in process memory (the first 8 MB of a
+reply, dropped 30 seconds after the messages are saved — or after 5 minutes if
+saving failed — and lost on dev restart). A reply bigger than that is not
+replayed at all: `GET /api/chat/<id>/stream` answers 204 so a reload falls back
+to the stored messages instead of truncating them. `Stop` sends
 `DELETE /api/chat/<sessionId>/stream` to abort the server-side run. Two tabs on
 the same Session are last-write-wins.
 
@@ -197,38 +210,35 @@ Bundled examples: `commit-messages`, `code-review`.
 ## Project structure
 
 ```
-app/
-  api/chat/route.ts     # streaming agent endpoint (SSE via UIMessageStream)
-  api/chat/[id]/stream/route.ts  # replay / abort a session's live stream
-  api/sessions/         # list, read, rename, delete sessions
-  Chat.tsx              # chat UI with tool cards + session switcher
-  page.tsx / layout.tsx
-src/
-  config.ts             # model, sandbox root, limits, allow-lists, extension paths
+client/
+  index.html
+  vite.config.ts        # root, @shared alias, /api proxy to :3001
+  src/
+    main.tsx            # React entry
+    Chat.tsx            # chat UI with tool cards + session switcher
+    McpSettings.tsx     # MCP servers / OAuth management modal
+    globals.css
+server/
+  index.ts              # Koa entry (loads client/dist in production)
+  engine.ts             # Agent Engine facade (runTurn, session stream, CRUD)
+  http/
+    app.ts              # Koa app + static serving + SPA fallback
+    bridge.ts           # Koa ctx <-> Web Request/Response
+    routes.ts           # /api route table
+    handlers/           # thin adapters over the engine
   agent/
     loop.ts             # core streamText agent loop (+ MCP tool merge)
     prompt.ts           # system prompt (+ skills index, MCP tools)
     history.ts          # drop old tool results before sending history
     active-streams.ts   # in-memory stream buffer + subscribers for resume
   sessions/
-    types.ts            # Session / SessionMeta
     store.ts            # SQLite persistence (node:sqlite)
-  tools/
-    fs.ts               # read/write/edit/list
-    search.ts           # glob/grep
-    shell.ts            # sandboxed shell
-    skills.ts           # load_skill tool
-    ask-user.ts         # ask_user client-side tool (interactive question)
-    task.ts             # task subagent tool (isolated nested agent loop)
-    index.ts            # tool registry
-  mcp/
-    types.ts            # mcp.json schema
-    manager.ts          # MCP client connection + tool merge
-  skills/
-    index.ts            # SKILL.md scan + frontmatter parse
-  lib/
-    sandbox.ts          # path validation / blocklist
-    fs-utils.ts         # glob + grep helpers
+  tools/                # fs, search, shell, skills, ask_user, task
+  mcp/                  # config store, manager, OAuth client
+  skills/index.ts       # SKILL.md scan + frontmatter parse
+  lib/                  # sandbox path checks + fs helpers
+shared/
+  types.ts              # Session / SessionMeta
 examples/
   mcp-server.mjs        # example HTTP MCP server (get_time, roll_dice)
 mcp.json                # MCP server config
