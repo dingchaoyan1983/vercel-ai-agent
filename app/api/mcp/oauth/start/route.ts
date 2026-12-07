@@ -69,7 +69,7 @@ export async function POST(req: Request) {
       return Response.json({ authorizationUrl });
     } catch (error) {
       return Response.json(
-        { error: 'OAuth discovery or registration failed.' },
+        { error: error instanceof Error ? error.message : 'OAuth discovery or registration failed.' },
         { status: 502 },
       );
     }

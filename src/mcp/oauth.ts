@@ -156,6 +156,9 @@ export async function discoverMetadata(
     const issuerPath = issuer.pathname.replace(/\/$/, '');
     candidates.push(
       `${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`,
+      // Some servers (and WAF configs) only serve the well-known doc under the
+      // issuer path rather than before it.
+      `${issuer.origin}${issuerPath}/.well-known/oauth-authorization-server`,
       `${issuer.origin}${issuerPath}/.well-known/openid-configuration`,
     );
   };
@@ -164,8 +167,14 @@ export async function discoverMetadata(
     addIssuer(explicit);
   } else {
     // Protected-resource metadata advertises the authorization server(s).
+    // RFC 9728 allows the well-known segment before or after the path.
     const prmBase = `${resource.origin}/.well-known/oauth-protected-resource`;
-    for (const prmUrl of new Set([`${prmBase}${resource.pathname.replace(/\/$/, '')}`, prmBase])) {
+    const resourcePath = resource.pathname.replace(/\/$/, '');
+    for (const prmUrl of new Set([
+      `${prmBase}${resourcePath}`,
+      `${resource.origin}${resourcePath}/.well-known/oauth-protected-resource`,
+      prmBase,
+    ])) {
       try {
         const response = await oauthFetch(prmUrl, { headers: { Accept: 'application/json' } });
         if (!response.ok) continue;
@@ -237,9 +246,12 @@ async function registerClient(
     }),
   });
   if (!res.ok) {
-    throw new Error(
-      `Dynamic client registration failed (${res.status}): ${await res.text()}`,
-    );
+    // A proxy/WAF may answer with HTML; don't dump a full page into the UI.
+    const isJson = /json/i.test(res.headers.get('content-type') ?? '');
+    const detail = isJson
+      ? (await res.text()).slice(0, 300)
+      : 'non-JSON response (likely blocked by a WAF or proxy, or the redirect_uri was rejected)';
+    throw new Error(`Dynamic client registration failed (${res.status}): ${detail}`);
   }
   const data = (await res.json()) as {
     client_id?: string;
