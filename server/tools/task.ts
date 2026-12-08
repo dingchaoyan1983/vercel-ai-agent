@@ -1,8 +1,11 @@
 import { tool, streamText, stepCountIs } from 'ai';
+import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import { config } from '@/config';
 import { getModel } from '@/agent/model';
 import { getWriter } from '@/agent/stream-context';
+import { getContext } from '@/context/request-context';
+import { mcpManagerFor } from '@/mcp/manager';
 import {
   readFileTool,
   writeFileTool,
@@ -14,7 +17,7 @@ import { shellTool } from './shell';
 import { loadSkillTool } from './skills';
 
 /**
- * Tools a subagent is allowed to use.
+ * Tools a subagent is always allowed to use.
  *
  * Includes every base tool EXCEPT `task` (no recursive subagents) and
  * `ask_user` (subagents must not block on the user). Defined here directly from
@@ -31,6 +34,20 @@ const subagentTools = {
   load_skill: loadSkillTool,
 };
 
+/**
+ * The subagent tool set for the current request: built-in tools plus this
+ * user's MCP tools. MCP is optional — without a request context (tests) or if
+ * a connection fails, the subagent still gets the built-in tools.
+ */
+export async function subagentToolSet(): Promise<ToolSet> {
+  const base: ToolSet = { ...subagentTools };
+  try {
+    return { ...base, ...(await mcpManagerFor(getContext()).getTools()) };
+  } catch {
+    return base;
+  }
+}
+
 const SUBAGENT_SYSTEM_PROMPT = `You are a focused sub-agent. You were spawned by a parent agent to complete ONE specific task.
 
 # Environment
@@ -39,6 +56,7 @@ const SUBAGENT_SYSTEM_PROMPT = `You are a focused sub-agent. You were spawned by
 
 # Tools
 Use list_dir, glob, grep, read_file, write_file, edit_file, run_shell to accomplish the task.
+MCP tools (names prefixed with \`<server>__\`) may also be available; use them like any other tool.
 You cannot spawn other sub-agents and you cannot ask the user questions.
 
 # Rules
@@ -120,7 +138,7 @@ export const taskTool = tool({
       model: getModel(),
       system: SUBAGENT_SYSTEM_PROMPT,
       prompt: description,
-      tools: subagentTools,
+      tools: await subagentToolSet(),
       stopWhen: stepCountIs(config.maxSteps),
       temperature: 0.2,
     });
