@@ -1,4 +1,5 @@
 import { createMCPClient } from '@ai-sdk/mcp';
+import { StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio';
 import type { ToolSet } from 'ai';
 import type { McpServerConfig } from './types';
 import { mergeMcpConfig } from './config-store';
@@ -102,11 +103,9 @@ class McpManager {
 
         try {
           const client = await createMCPClient({
-            transport: {
-              type: server.type,
-              url: server.url,
-              headers: { ...server.headers, ...header },
-            },
+            transport: server.type === 'stdio'
+              ? new StdioMCPTransport({ command: server.command, args: server.args, env: server.env, cwd: server.cwd })
+              : { type: server.type, url: server.url, headers: { ...server.headers, ...header } },
             clientName: 'vercel-agent',
           });
           const toolSet = await client.tools();

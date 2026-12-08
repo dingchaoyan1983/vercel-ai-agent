@@ -22,7 +22,7 @@ function pathsFor(ctx: RequestContext): ConfigPaths {
 }
 
 /** Zod schema for a single server payload from the management UI. */
-const serverSchema = z.object({
+const remoteSchema = z.object({
   type: z.enum(['http', 'sse']),
   url: z.string().refine(isMcpUrl, 'Use HTTPS or a local HTTP URL.'),
   headers: z.record(z.string(), z.string()).optional(),
@@ -37,6 +37,17 @@ const serverSchema = z.object({
     })
     .optional(),
 });
+
+const stdioSchema = z.object({
+  type: z.literal('stdio'),
+  command: z.string().min(1),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  cwd: z.string().optional(),
+  enabled: z.boolean().optional(),
+});
+
+const serverSchema = z.union([remoteSchema, stdioSchema]);
 
 const nameSchema = mcpName;
 
@@ -71,17 +82,26 @@ export async function mcpGet(req: Request) {
           : null;
         return {
           ...entry,
-          config: {
-            type: entry.config.type,
-            url: entry.config.url,
-            enabled: entry.config.enabled,
-            oauth: entry.config.oauth && {
-              scopes: entry.config.oauth.scopes,
-              clientId: entry.config.oauth.clientId,
-              authorizationUrl: entry.config.oauth.authorizationUrl,
-              tokenUrl: entry.config.oauth.tokenUrl,
-            },
-          },
+          config: entry.config.type === 'stdio'
+            ? {
+                type: entry.config.type,
+                command: entry.config.command,
+                args: entry.config.args,
+                cwd: entry.config.cwd,
+                env: entry.config.env,
+                enabled: entry.config.enabled,
+              }
+            : {
+                type: entry.config.type,
+                url: entry.config.url,
+                enabled: entry.config.enabled,
+                oauth: entry.config.oauth && {
+                  scopes: entry.config.oauth.scopes,
+                  clientId: entry.config.oauth.clientId,
+                  authorizationUrl: entry.config.oauth.authorizationUrl,
+                  tokenUrl: entry.config.oauth.tokenUrl,
+                },
+              },
           status: st ?? null,
           oauth: entry.config.oauth
             ? {
@@ -132,7 +152,7 @@ export async function mcpPut(req: Request) {
       const entries = await readScope(pathsFor(ctx), scope);
       const existing = entries[name];
       if (!existing) return Response.json({ error: 'Server not found.' }, { status: 404 });
-      if (existing.url === config.url && existing.type === config.type) {
+      if (config.type !== 'stdio' && existing.url === config.url && existing.type === config.type) {
         config.headers ??= existing.headers;
         if (config.oauth && existing.oauth?.clientId === config.oauth.clientId &&
             existing.oauth?.authorizationUrl === config.oauth.authorizationUrl &&
@@ -142,7 +162,7 @@ export async function mcpPut(req: Request) {
       }
     }
     // Drop empty-string oauth URL overrides (UI may send '').
-    if (config.oauth) {
+    if (config.type !== 'stdio' && config.oauth) {
       if (!config.oauth.authorizationUrl) delete config.oauth.authorizationUrl;
       if (!config.oauth.tokenUrl) delete config.oauth.tokenUrl;
     }

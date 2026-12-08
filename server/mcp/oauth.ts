@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { isMcpUrl } from './management';
 import type {
   McpOAuthToken,
+  McpRemoteServerConfig,
   McpServerConfig,
   OAuthServerMetadata,
 } from './types';
@@ -266,7 +267,7 @@ async function registerClient(
 export interface StartAuthParams {
   userId: string;
   serverName: string;
-  server: McpServerConfig;
+  server: McpRemoteServerConfig;
   authDir: string;
   /** Public base URL of this app, e.g. http://localhost:3000 */
   publicBaseUrl: string;

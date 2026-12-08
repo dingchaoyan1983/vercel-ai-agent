@@ -5,8 +5,12 @@ interface ServerEntry {
   name: string;
   scope: 'global' | 'user';
   config: {
-    type: 'http' | 'sse';
-    url: string;
+    type: 'http' | 'sse' | 'stdio';
+    url?: string;
+    command?: string;
+    args?: string[];
+    cwd?: string;
+    env?: Record<string, string>;
     headers?: Record<string, string>;
     enabled?: boolean;
     oauth?: {
@@ -38,9 +42,13 @@ const emptyForm = {
   existing: false,
   name: '',
   scope: 'user' as 'global' | 'user',
-  type: 'http' as 'http' | 'sse',
+  type: 'http' as 'http' | 'sse' | 'stdio',
   url: '',
   headers: '',
+  command: '',
+  args: '',
+  cwd: '',
+  env: '',
   enabled: true,
   oauthEnabled: false,
   scopes: '',
@@ -53,16 +61,19 @@ const emptyForm = {
 const authHeaders = (userId: string): Record<string, string> =>
   userId ? { 'x-user-id': userId } : {};
 
-/** Parse "Key: Value" lines into an object. */
-function parseHeaders(raw: string): Record<string, string> | undefined {
-  const lines = raw
+/** Non-empty trimmed lines of a textarea. */
+function parseLines(raw: string): string[] {
+  return raw
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  if (lines.length === 0) return undefined;
+}
+
+/** Parse "Key<sep>Value" lines into an object. */
+function parseKeyValue(raw: string, sep: ':' | '='): Record<string, string> | undefined {
   const out: Record<string, string> = {};
-  for (const line of lines) {
-    const idx = line.indexOf(':');
+  for (const line of parseLines(raw)) {
+    const idx = line.indexOf(sep);
     if (idx === -1) continue;
     out[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
   }
@@ -116,10 +127,18 @@ export default function McpSettings({ userId, busy, onClose }: McpSettingsProps)
       name: s.name,
       scope: s.scope,
       type: s.config.type,
-      url: s.config.url,
+      url: s.config.url ?? '',
       headers: s.config.headers
         ? Object.entries(s.config.headers)
             .map(([k, v]) => `${k}: ${v}`)
+            .join('\n')
+        : '',
+      command: s.config.command ?? '',
+      args: s.config.args?.join('\n') ?? '',
+      cwd: s.config.cwd ?? '',
+      env: s.config.env
+        ? Object.entries(s.config.env)
+            .map(([k, v]) => `${k}=${v}`)
             .join('\n')
         : '',
       enabled: s.config.enabled !== false,
@@ -139,21 +158,30 @@ export default function McpSettings({ userId, busy, onClose }: McpSettingsProps)
     try {
       const config: ServerEntry['config'] = {
         type: editing.type,
-        url: editing.url.trim(),
         enabled: editing.enabled,
       };
-      const headers = parseHeaders(editing.headers);
-      if (headers) config.headers = headers;
-      if (editing.oauthEnabled) {
-        config.oauth = {
-          scopes: editing.scopes.trim()
-            ? editing.scopes.trim().split(/\s+/)
-            : undefined,
-          clientId: editing.clientId.trim() || undefined,
-          clientSecret: editing.clientSecret.trim() || undefined,
-          authorizationUrl: editing.authorizationUrl.trim() || undefined,
-          tokenUrl: editing.tokenUrl.trim() || undefined,
-        };
+      if (editing.type === 'stdio') {
+        config.command = editing.command.trim();
+        const args = parseLines(editing.args);
+        if (args.length) config.args = args;
+        if (editing.cwd.trim()) config.cwd = editing.cwd.trim();
+        const env = parseKeyValue(editing.env, '=');
+        if (env) config.env = env;
+      } else {
+        config.url = editing.url.trim();
+        const headers = parseKeyValue(editing.headers, ':');
+        if (headers) config.headers = headers;
+        if (editing.oauthEnabled) {
+          config.oauth = {
+            scopes: editing.scopes.trim()
+              ? editing.scopes.trim().split(/\s+/)
+              : undefined,
+            clientId: editing.clientId.trim() || undefined,
+            clientSecret: editing.clientSecret.trim() || undefined,
+            authorizationUrl: editing.authorizationUrl.trim() || undefined,
+            tokenUrl: editing.tokenUrl.trim() || undefined,
+          };
+        }
       }
       const res = await fetch('/api/mcp', {
         method: 'PUT',
@@ -312,34 +340,76 @@ export default function McpSettings({ userId, busy, onClose }: McpSettingsProps)
                 onChange={(e) =>
                   setEditing({
                     ...editing,
-                    type: e.target.value as 'http' | 'sse',
+                    type: e.target.value as 'http' | 'sse' | 'stdio',
                   })
                 }
               >
                 <option value="http">http</option>
                 <option value="sse">sse</option>
+                <option value="stdio">stdio（本地进程）</option>
               </select>
             </label>
-            <label>
-              URL
-              <input
-                value={editing.url}
-                onChange={(e) => setEditing({ ...editing, url: e.target.value })}
-                placeholder="https://example.com/mcp"
-                required
-              />
-            </label>
-            <label>
-              额外 Headers（每行 Key: Value）
-              <textarea
-                value={editing.headers}
-                onChange={(e) =>
-                  setEditing({ ...editing, headers: e.target.value })
-                }
-                rows={2}
-                placeholder="X-Api-Key: abc"
-              />
-            </label>
+            {editing.type === 'stdio' ? (
+              <>
+                <label>
+                  命令
+                  <input
+                    value={editing.command}
+                    onChange={(e) => setEditing({ ...editing, command: e.target.value })}
+                    placeholder="npx"
+                    required
+                  />
+                </label>
+                <label>
+                  参数（每行一个）
+                  <textarea
+                    value={editing.args}
+                    onChange={(e) => setEditing({ ...editing, args: e.target.value })}
+                    rows={2}
+                    placeholder={'-y\n@modelcontextprotocol/server-filesystem'}
+                  />
+                </label>
+                <label>
+                  工作目录（可选）
+                  <input
+                    value={editing.cwd}
+                    onChange={(e) => setEditing({ ...editing, cwd: e.target.value })}
+                  />
+                </label>
+                <label>
+                  环境变量（每行 KEY=VALUE）
+                  <textarea
+                    value={editing.env}
+                    onChange={(e) => setEditing({ ...editing, env: e.target.value })}
+                    rows={2}
+                    placeholder="API_KEY=abc"
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label>
+                  URL
+                  <input
+                    value={editing.url}
+                    onChange={(e) => setEditing({ ...editing, url: e.target.value })}
+                    placeholder="https://example.com/mcp"
+                    required
+                  />
+                </label>
+                <label>
+                  额外 Headers（每行 Key: Value）
+                  <textarea
+                    value={editing.headers}
+                    onChange={(e) =>
+                      setEditing({ ...editing, headers: e.target.value })
+                    }
+                    rows={2}
+                    placeholder="X-Api-Key: abc"
+                  />
+                </label>
+              </>
+            )}
             <label className="mcp-check">
               <input
                 type="checkbox"
@@ -350,18 +420,20 @@ export default function McpSettings({ userId, busy, onClose }: McpSettingsProps)
               />
               启用
             </label>
-            <label className="mcp-check">
-              <input
-                type="checkbox"
-                checked={editing.oauthEnabled}
-                onChange={(e) =>
-                  setEditing({ ...editing, oauthEnabled: e.target.checked })
-                }
-              />
-              需要 OAuth 授权
-            </label>
+            {editing.type !== 'stdio' && (
+              <label className="mcp-check">
+                <input
+                  type="checkbox"
+                  checked={editing.oauthEnabled}
+                  onChange={(e) =>
+                    setEditing({ ...editing, oauthEnabled: e.target.checked })
+                  }
+                />
+                需要 OAuth 授权
+              </label>
+            )}
 
-            {editing.oauthEnabled && (
+            {editing.type !== 'stdio' && editing.oauthEnabled && (
               <fieldset className="mcp-oauth-fields">
                 <legend>OAuth（留空则自动发现 + 动态注册）</legend>
                 <label>
@@ -451,6 +523,7 @@ export default function McpSettings({ userId, busy, onClose }: McpSettingsProps)
                       />
                       <span className="mcp-name">{s.name}</span>
                       <span className="mcp-badge">{s.scope}</span>
+                      <span className="mcp-badge">{s.config.type}</span>
                       {s.overrides && (
                         <span className="mcp-badge overrides">{s.scope === 'global' ? '已被覆盖' : '覆盖全局'}</span>
                       )}

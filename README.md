@@ -124,6 +124,28 @@ Configure them in `mcp.json` at the project root:
 - `headers`: optional, e.g. `{ "Authorization": "Bearer ..." }`.
 - `enabled`: set to `true` to connect (default `true`; the sample ships disabled).
 
+Local (stdio) servers are spawned by the app as child processes:
+
+```json
+{
+  "mcpServers": {
+    "demo-stdio": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["examples/mcp-stdio-server.mjs"],
+      "env": { "API_KEY": "..." },
+      "cwd": "."
+    }
+  }
+}
+```
+
+- `command` (required), `args`, `cwd`, `env`: passed to the child process. `env` is
+  merged with a small set of inherited system variables (e.g. `PATH`).
+- stdio entries have no OAuth or `headers`. The management panel cannot create
+  them yet, so edit `mcp.json` directly.
+- Anyone who can edit `mcp.json` can run arbitrary commands, so only add servers you trust.
+
 Remote tools are exposed to the model namespaced as `<server>__<tool>`
 (e.g. `demo__roll_dice`) to avoid collisions. Connections are established once
 and reused across turns; a failing server is skipped without breaking the rest.

@@ -12,8 +12,26 @@
  *   }
  * }
  */
-export interface McpServerConfig {
-  /** Transport type. Only remote transports are supported here. */
+export type McpServerConfig = McpRemoteServerConfig | McpStdioServerConfig;
+
+export interface McpStdioServerConfig {
+  type: 'stdio';
+  /** Executable to spawn (e.g. npx, node, uvx). */
+  command: string;
+  args?: string[];
+  /** Extra environment variables for the child process (merged with a safe default set). */
+  env?: Record<string, string>;
+  cwd?: string;
+  /** Whether this server is enabled. Defaults to true. */
+  enabled?: boolean;
+  /** Remote-only fields, absent for stdio. */
+  url?: never;
+  headers?: never;
+  oauth?: never;
+}
+
+export interface McpRemoteServerConfig {
+  /** Transport type. */
   type: 'http' | 'sse';
   /** Full URL of the MCP endpoint (e.g. http://localhost:3001/mcp). */
   url: string;
