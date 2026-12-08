@@ -8,10 +8,9 @@ import { safePath, assertNotBlocked } from '@/lib/sandbox';
 const execAsync = promisify(exec);
 
 /**
- * Reject commands whose first token is not on the allow-list, reject shell
- * control-flow that would let the model escape the allow-list, and reject any
- * argument that references a blocked path segment (e.g. `.env`, `.git`) or
- * escapes the workspace root (e.g. `/etc/passwd`, `../secret`).
+ * Check the executable against the allow-list unless it contains `*`.
+ * Shell control-flow and arguments referencing blocked or out-of-workspace
+ * paths are still checked in wildcard mode.
  */
 function assertSafeCommand(command: string): string {
   const trimmed = command.trim();
@@ -27,7 +26,7 @@ function assertSafeCommand(command: string): string {
   const tokens = trimmed.split(/\s+/);
   const [bin] = tokens;
   const allowed = config.shellAllowlist as readonly string[];
-  if (!allowed.includes(bin)) {
+  if (!allowed.includes('*') && !allowed.includes(bin)) {
     throw new Error(
       `Command "${bin}" is not allowed. Allowed: ${allowed.join(', ')}.`,
     );
@@ -50,7 +49,7 @@ function assertSafeCommand(command: string): string {
 
 export const shellTool = tool({
   description:
-    'Run a single non-interactive shell command inside the workspace. Only allow-listed executables are permitted; no pipes, chaining, substitution or redirection. Returns stdout, stderr and exit code.',
+    'Run a single non-interactive shell command inside the workspace. Executable availability depends on the configured allow-list. No pipes, chaining, substitution or redirection. Returns stdout, stderr and exit code.',
   inputSchema: z.object({
     command: z.string().describe('The command line to execute.'),
     cwd: z

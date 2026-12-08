@@ -70,9 +70,10 @@ export const config = {
 
   /**
    * Allow-list of executables for the shell tool.
-   * The agent can only run these commands.
+   * Use `*` to allow any executable name.
    */
-  shellAllowlist: [
+  shellAllowlist: process.env.AGENT_SHELL_ALLOWLIST
+    ?.split(',').map((name) => name.trim()).filter(Boolean) ?? [
     'ls',
     'cat',
     'echo',
