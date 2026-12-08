@@ -1,4 +1,4 @@
-import { convertToModelMessages, ToolLoopAgent, stepCountIs } from 'ai';
+import { convertToModelMessages, ToolLoopAgent, stepCountIs, isLoopFinished } from 'ai';
 import type { ToolSet } from 'ai';
 import type { UIMessage } from 'ai';
 import { config } from '@/config';
@@ -44,7 +44,7 @@ export async function runAgent(messages: UIMessage[], abortSignal?: AbortSignal)
     instructions: await systemPrompt({ mcpStatus }),
     tools: allTools,
     // Agentic loop: keep going while the model keeps requesting tools.
-    stopWhen: stepCountIs(config.maxSteps),
+    stopWhen: isLoopFinished(),
     // Slightly low temperature for more deterministic tool use.
     temperature: 0.2,
   });

@@ -21,6 +21,12 @@ export const config = {
     | 'deepseek'
     | 'openai',
 
+  /**
+   * Base URL for the "openai" provider. Unset = official OpenAI.
+   * Set it to any OpenAI-compatible endpoint (e.g. a gateway).
+   */
+  baseUrl: process.env.AGENT_BASE_URL,
+
   /** Default model used by the agent (provider-specific id). */
   model:
     process.env.AGENT_MODEL ??

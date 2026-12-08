@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "dev:server": "NODE_ENV=development tsx watch server/index.ts",
+    "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite --config client/vite.config.ts",
     "build": "vite build --config client/vite.config.ts",
-    "start": "NODE_ENV=production tsx server/index.ts",
+    "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit && tsc -p client --noEmit",
     "test": "tsx server/lib/sandbox.test.ts && tsx server/sessions/store.test.ts && tsx server/agent/history.test.ts && tsx server/agent/active-streams.test.ts && tsx server/tools/task.test.ts && tsx server/skills/materialize.test.ts",
     "test:http": "tsx --test server/http/app.test.ts"
