@@ -23,6 +23,11 @@ It is a local isolation key for a trusted operator, never an authentication
 identity.
 _Avoid_: account, login, tenant, owner
 
+**Skill**:
+A named, on-demand instruction set that may bundle supporting reference
+files and scripts for the agent to read.
+_Avoid_: prompt, plugin, tool
+
 **Agent Engine**:
 The transport-independent runtime: model calls, tools, MCP servers, skills,
 Session storage and the message-stream events. HTTP layers only encode requests
