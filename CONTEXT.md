@@ -33,3 +33,8 @@ The transport-independent runtime: model calls, tools, MCP servers, skills,
 Session storage and the message-stream events. HTTP layers only encode requests
 and responses around it.
 _Avoid_: agent core, runtime, backend logic
+
+**MCP tool**:
+A tool offered to the agent by a configured MCP server. Its name is
+`<server>__<tool>`, so tools from different servers never collide.
+_Avoid_: plugin, MCP function, extension

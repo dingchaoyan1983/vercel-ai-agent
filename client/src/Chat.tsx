@@ -6,6 +6,7 @@ import {
   type UIMessage,
 } from 'ai';
 import type { SessionMeta } from '@shared/types';
+import { toolDisplayName, toolPartView } from '@shared/tool-part';
 import McpSettings from './McpSettings';
 
 /**
@@ -81,7 +82,7 @@ function ToolCard({
     <div className={`tool-card ${isError ? 'tool-error' : ''}`}>
       <button className="tool-header" onClick={() => setOpen((o) => !o)}>
         <span className={`tool-dot ${isRunning ? 'running' : isError ? 'err' : 'ok'}`} />
-        <span className="tool-name">{TOOL_LABELS[toolName] ?? toolName}</span>
+        <span className="tool-name">{TOOL_LABELS[toolName] ?? toolDisplayName(toolName)}</span>
         <span className="tool-arg">{summarizeInput(toolName, input)}</span>
         <span className="tool-chevron">{open ? '▾' : '▸'}</span>
       </button>
@@ -485,26 +486,20 @@ function MessageView({
               />
             );
           }
-          if (part.type.startsWith('tool-')) {
-            const toolName = part.type.slice('tool-'.length);
+          const tool = toolPartView(part);
+          if (tool) {
             // The `task` tool's activity is rendered by SubagentCard via its
             // data-subagent parts; skip the raw tool card to avoid a duplicate
             // React key (both share the same toolCallId).
-            if (toolName === 'task') return null;
-            const p = part as {
-              state: string;
-              input?: unknown;
-              output?: unknown;
-              errorText?: string;
-            };
+            if (tool.toolName === 'task') return null;
             return (
               <ToolCard
                 key={`tool-${(part as { toolCallId?: string }).toolCallId ?? i}`}
-                toolName={toolName}
-                state={p.state ?? 'input-available'}
-                input={p.input}
-                output={p.output}
-                errorText={p.errorText}
+                toolName={tool.toolName}
+                state={tool.state}
+                input={tool.input}
+                output={tool.output}
+                errorText={tool.errorText}
               />
             );
           }
