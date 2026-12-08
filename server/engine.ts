@@ -17,6 +17,7 @@ import {
   subscribe,
 } from './agent/active-streams';
 import { trimHistory } from './agent/history';
+import { inlineTextAttachments } from './agent/attachments';
 import { config } from './config';
 import { mcpPool } from './mcp/manager';
 import { loadSkills } from './skills';
@@ -91,7 +92,10 @@ export async function runTurn(
     execute: async ({ writer }) => {
       await runWithContext(ctx, () =>
         runWithWriter(writer, async () => {
-          const result = await runAgent(trimHistory(messages), entry?.abortController.signal);
+          const result = await runAgent(
+            inlineTextAttachments(trimHistory(messages)),
+            entry?.abortController.signal,
+          );
           writer.merge(toUIMessageStream({ stream: result.stream }));
         }),
       );

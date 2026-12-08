@@ -436,6 +436,7 @@ a {
 
 .composer {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 14px 20px 20px;
   border-top: 1px solid var(--border);
@@ -458,6 +459,68 @@ a {
 
 .composer textarea:focus {
   border-color: var(--accent);
+}
+
+.attach-strip {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.msg-user .attach-chip {
+  margin: 0 8px 8px 0;
+}
+
+.attach-chip img {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.attach-size {
+  color: var(--text-dim);
+}
+
+.attach-chip button {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.attach-thumb-btn {
+  display: block;
+  margin-bottom: 8px;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: zoom-in;
+}
+
+.attach-thumb {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  border-radius: 8px;
+}
+
+.attach-error {
+  color: var(--error);
+  font-size: 12px;
 }
 
 .btn {

@@ -10,7 +10,7 @@
     "build": "vite build --config client/vite.config.ts",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit && tsc -p client --noEmit",
-    "test": "tsx server/lib/sandbox.test.ts && tsx server/sessions/store.test.ts && tsx server/agent/history.test.ts && tsx server/agent/active-streams.test.ts && tsx server/tools/task.test.ts && tsx server/skills/materialize.test.ts && tsx --test shared/tool-part.test.ts",
+    "test": "tsx server/lib/sandbox.test.ts && tsx server/sessions/store.test.ts && tsx server/agent/history.test.ts && tsx server/agent/active-streams.test.ts && tsx server/tools/task.test.ts && tsx server/skills/materialize.test.ts && tsx --test shared/tool-part.test.ts shared/attachment.test.ts server/agent/attachments.test.ts",
     "test:http": "tsx --test server/http/app.test.ts server/mcp/manager.test.ts"
   },
   "dependencies": {

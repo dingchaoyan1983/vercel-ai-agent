@@ -38,3 +38,8 @@ _Avoid_: agent core, runtime, backend logic
 A tool offered to the agent by a configured MCP server. Its name is
 `<server>__<tool>`, so tools from different servers never collide.
 _Avoid_: plugin, MCP function, extension
+
+**Attachment**:
+An image or text file the user adds to a Message. It is part of that Message,
+so it is stored with the Session and shown again when the Session is restored.
+_Avoid_: upload, document, asset

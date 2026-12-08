@@ -1,4 +1,5 @@
 import type { UIMessage } from 'ai';
+import { validateAttachments } from '@/agent/attachments';
 import { config } from '@/config';
 import { isValidSessionId } from '@/sessions/store';
 import { getStatus, runTurn } from '../../engine';
@@ -25,6 +26,9 @@ export async function chatPost(req: Request): Promise<Response> {
   if (!Array.isArray(messages) || messages.length === 0) {
     return Response.json({ error: 'messages is required.' }, { status: 400 });
   }
+
+  const invalid = validateAttachments(messages as UIMessage[]);
+  if (invalid) return Response.json({ error: invalid }, { status: 400 });
 
   const sessionHeader = req.headers.get('x-session-id');
   const sessionId = isValidSessionId(sessionHeader) ? sessionHeader : null;

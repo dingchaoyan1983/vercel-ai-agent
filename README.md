@@ -89,6 +89,15 @@ Implementation notes:
 - The route wraps the agent in `createUIMessageStream` so the stream supports
   custom data parts.
 
+## Attachments
+
+Use the 📎 button, drag files onto the input area, or paste from the clipboard. Supported:
+
+- Images (png, jpeg, gif, webp, up to 4 MB). They are sent to the model as-is, so the configured model must accept image input. Models without vision either ignore the image or return a provider error, which shows in the error banner (the default `deepseek-chat` silently ignores it).
+- Text files (common code/config/log extensions or `text/*`, up to 200 KB). The server inlines their content into the prompt, so any model works.
+
+At most 4 attachments per message; they are stored with the session as data URLs. Only the most recent messages (see `trimHistory`) are replayed to the model. If an image makes the provider fail, start a new session or switch to a vision-capable model.
+
 ## Ask-user tool (interactive questions)
 
 The agent can pause and ask the user a clarifying question mid-run, like

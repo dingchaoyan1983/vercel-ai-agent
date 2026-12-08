@@ -3,10 +3,13 @@ import { useChat } from '@ai-sdk/react';
 import {
   DefaultChatTransport,
   lastAssistantMessageIsCompleteWithToolCalls,
+  type FileUIPart,
   type UIMessage,
 } from 'ai';
 import type { SessionMeta } from '@shared/types';
+import { MAX_ATTACHMENTS } from '@shared/attachment';
 import { toolDisplayName, toolPartView } from '@shared/tool-part';
+import { filesToParts, openDataUrl, partSizeLabel } from './attachments';
 import McpSettings from './McpSettings';
 
 /**
@@ -392,6 +395,26 @@ function SubagentCard({ data }: { data: SubagentData }) {
   );
 }
 
+function AttachmentView({ part }: { part: FileUIPart }) {
+  if (!part.mediaType.startsWith('image/')) {
+    return (
+      <span className="attach-chip">
+        📄 <span className="attach-name">{part.filename}</span>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="attach-thumb-btn"
+      title="Open image"
+      onClick={() => void openDataUrl(part.url)}
+    >
+      <img className="attach-thumb" src={part.url} alt={part.filename ?? 'image'} />
+    </button>
+  );
+}
+
 function MessageView({
   message,
   onAskSubmit,
@@ -447,6 +470,9 @@ function MessageView({
             if (!d || renderedSubagents.has(d.subtaskId)) return null;
             renderedSubagents.add(d.subtaskId);
             return <SubagentCard key={`sub-${d.subtaskId}`} data={d} />;
+          }
+          if (part.type === 'file') {
+            return <AttachmentView key={i} part={part} />;
           }
           if (part.type === 'text') {
             return (
@@ -576,6 +602,16 @@ export default function Chat() {
     },
   });
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<FileUIPart[]>([]);
+  const [attachError, setAttachError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const addFiles = async (files: File[]) => {
+    if (!files.length) return;
+    const { parts, error } = await filesToParts(files, attachments.length);
+    setAttachments((prev) => [...prev, ...parts].slice(0, MAX_ATTACHMENTS));
+    setAttachError(error ?? '');
+  };
   const [workspace, setWorkspace] = useState<string>('');
   const [mcpStatus, setMcpStatus] = useState<
     { name: string; connected: boolean; toolCount: number; error?: string }[]
@@ -966,14 +1002,63 @@ export default function Chat() {
         className="composer"
         onSubmit={(e) => {
           e.preventDefault();
-          if (input.trim() && !busy) {
+          if ((input.trim() || attachments.length) && !busy) {
             ensureSessionId();
             stickToBottom.current = true;
-            sendMessage({ text: input });
+            sendMessage(input.trim() ? { text: input, files: attachments } : { files: attachments });
             setInput('');
+            setAttachments([]);
+            setAttachError('');
           }
         }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.files.length) return;
+          e.preventDefault();
+          void addFiles([...e.dataTransfer.files]);
+        }}
       >
+        {(attachments.length > 0 || attachError) && (
+          <div className="attach-strip">
+            {attachments.map((a, i) => (
+              <span key={i} className="attach-chip">
+                {a.mediaType.startsWith('image/') ? <img src={a.url} alt={a.filename ?? 'image'} /> : '📄'}
+                <span className="attach-name">{a.filename}</span>
+                {!a.mediaType.startsWith('image/') && <span className="attach-size">{partSizeLabel(a)}</span>}
+                <button
+                  type="button"
+                  aria-label={`Remove ${a.filename}`}
+                  onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            {attachError && <span className="attach-error">{attachError}</span>}
+          </div>
+        )}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            void addFiles([...(e.target.files ?? [])]);
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn-secondary"
+          title="Attach images or text files"
+          aria-label="Attach files"
+          disabled={busy}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          📎
+        </button>
         <textarea
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -988,13 +1073,19 @@ export default function Chat() {
               e.currentTarget.form?.requestSubmit();
             }
           }}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files];
+            if (!files.length) return;
+            e.preventDefault();
+            void addFiles(files);
+          }}
         />
         {busy ? (
           <button type="button" className="btn stop" onClick={stopAndAbort}>
             Stop
           </button>
         ) : (
-          <button type="submit" className="btn" disabled={!input.trim()}>
+          <button type="submit" className="btn" disabled={!input.trim() && attachments.length === 0}>
             Send
           </button>
         )}

@@ -4,7 +4,7 @@
 
 - `client/` — React + Vite + TypeScript UI (port 5173 in dev).
 - `server/` — Koa HTTP layer + Agent Engine (port 3001).
-- `shared/` — types used by both sides (Session, SessionMeta).
+- `shared/` — types and small pure helpers used by both sides (Session, SessionMeta, tool-part and attachment rules).
 - Data roots stay at the repository root: `users/`, `mcp.json`, `skills/`.
 
 ## Commands
