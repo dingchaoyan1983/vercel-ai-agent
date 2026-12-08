@@ -6,45 +6,19 @@ import { getModel } from '@/agent/model';
 import { getWriter } from '@/agent/stream-context';
 import { getContext } from '@/context/request-context';
 import { mcpManagerFor } from '@/mcp/manager';
-import {
-  readFileTool,
-  writeFileTool,
-  editFileTool,
-  listDirTool,
-} from './fs';
-import { globTool, grepTool } from './search';
-import { shellTool } from './shell';
-import { loadSkillTool } from './skills';
+import { baseTools } from './base';
 
 /**
- * Tools a subagent is always allowed to use.
- *
- * Includes every base tool EXCEPT `task` (no recursive subagents) and
- * `ask_user` (subagents must not block on the user). Defined here directly from
- * the leaf tool modules to avoid a circular import with tools/index.ts.
- */
-const subagentTools = {
-  read_file: readFileTool,
-  write_file: writeFileTool,
-  edit_file: editFileTool,
-  list_dir: listDirTool,
-  glob: globTool,
-  grep: grepTool,
-  run_shell: shellTool,
-  load_skill: loadSkillTool,
-};
-
-/**
- * The subagent tool set for the current request: built-in tools plus this
- * user's MCP tools. MCP is optional — without a request context (tests) or if
- * a connection fails, the subagent still gets the built-in tools.
+ * The subagent tool set for the current request: the base tools (no `task` —
+ * no recursive subagents — and no `ask_user`, which would block on the user)
+ * plus this user's MCP tools. MCP is optional — without a request context
+ * (tests) or if a connection fails, the subagent still gets the base tools.
  */
 export async function subagentToolSet(): Promise<ToolSet> {
-  const base: ToolSet = { ...subagentTools };
   try {
-    return { ...base, ...(await mcpManagerFor(getContext()).getTools()) };
+    return { ...baseTools, ...(await mcpManagerFor(getContext()).getTools()) };
   } catch {
-    return base;
+    return { ...baseTools };
   }
 }
 
@@ -55,7 +29,7 @@ const SUBAGENT_SYSTEM_PROMPT = `You are a focused sub-agent. You were spawned by
 - You are isolated: you cannot see the parent conversation. Work only from the task description below.
 
 # Tools
-Use list_dir, glob, grep, read_file, write_file, edit_file, run_shell to accomplish the task.
+Use ${Object.keys(baseTools).join(', ')} to accomplish the task.
 MCP tools (names prefixed with \`<server>__\`) may also be available; use them like any other tool.
 You cannot spawn other sub-agents and you cannot ask the user questions.
 

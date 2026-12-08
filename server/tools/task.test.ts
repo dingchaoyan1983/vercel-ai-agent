@@ -4,18 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildContext, runWithContext } from '@/context/request-context';
 import { mcpPool } from '@/mcp/manager';
+import { baseTools } from './base';
 import { subagentToolSet } from './task';
 
-const BUILT_IN = [
-  'edit_file',
-  'glob',
-  'grep',
-  'list_dir',
-  'load_skill',
-  'read_file',
-  'run_shell',
-  'write_file',
-];
+const BUILT_IN = Object.keys(baseTools).sort();
 
 // No request context (direct invocation in tests): built-ins only, no throw.
 assert.deepEqual(Object.keys(await subagentToolSet()).sort(), BUILT_IN);
