@@ -635,9 +635,7 @@ export default function Chat() {
   // 历史里已回答的 ask_user 不应触发自动续跑，否则刷新会多发一轮请求。
   const markAnsweredAsks = useCallback((history: UIMessage[]) => {
     for (const m of history) {
-      for (const p of m.parts) {
-        if (p.type === 'tool-ask_user' && p.toolCallId) handledAsks.current.add(p.toolCallId);
-      }
+      for (const id of answeredAskIds([m])) handledAsks.current.add(id);
     }
   }, []);
 
